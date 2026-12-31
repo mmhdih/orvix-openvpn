@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Mahdi Habibi and ORVIX contributors
 import os, json, tempfile, ipaddress, re, time
 from pathlib import Path as P
+POOLS={'tcp':('tunorvix','10.93.0.'),'udp':('tunorvixudp','10.93.1.')}
 BASE=P('/var/lib/orvix')
 PREF=BASE/'auth'/'dnschoices.json'
 ROOT=P('/var/lib/orvix-dns')
@@ -35,15 +36,17 @@ def selected(n,c,ads):
 def rules(leases,c=None):
     c=read() if c is None else c;ads=ads_enabled()
     out=['flush chain inet orvix predns','flush chain inet orvix dnschoices']
-    q='add rule inet orvix predns iifname "tunorvix" meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 '
-    for name,ip in leases:
-        ip=str(ipaddress.IPv4Address(ip));mask=sum(KEYS[k] for k,(v,_) in selected(name,c,ads).items() if v)
-        if mask==15:continue
-        port=15440+mask
-        out.append(q+f'ip saddr {ip} counter dnat ip to 10.93.0.1:{port}')
-        out.append(f'add rule inet orvix dnschoices iifname "tunorvix" ip saddr @valid ip saddr {ip} ct status dnat th dport {port} jump accounts')
+    for name,ip,proto in leases:
+        dev,prefix=POOLS[proto];gateway=prefix+'1'
+        ip=str(ipaddress.IPv4Address(ip))
+        if not ip.startswith(prefix):raise ValueError('lease in wrong pool')
+        mask=sum(KEYS[k] for k,(v,_) in selected(name,c,ads).items() if v)
+        port=5354 if mask==15 else 15440+mask
+        match=f'iifname "{dev}" ip saddr {ip} '
+        out.append('add rule inet orvix predns '+match+'meta l4proto { tcp, udp } th dport 53 '+f'counter dnat ip to {gateway}:{port}')
+        # Check the selected port again on input: old conntrack mappings may survive a policy change.
+        out.append('add rule inet orvix dnschoices '+match+f'ip saddr @valid ip daddr {gateway} ct status dnat th dport {port} jump accounts')
     out.append('add rule inet orvix dnschoices counter drop')
-    out.append(q+'counter dnat ip to 10.93.0.1:5354')
     return out
 
 def commit(ac,accounts,modify):
@@ -51,7 +54,7 @@ def commit(ac,accounts,modify):
     with ac.db:
         ac.db.execute('BEGIN IMMEDIATE');c=read();modify(c);validate(c['modes'])
         c['users']={n:m for n,m in c['users'].items() if n in accounts}
-        leases=ac.db.execute('select n,ip from leases').fetchall()
+        leases=ac.db.execute('select n,ip,proto from leases').fetchall()
         cmd='\n'.join(rules(leases,c))+'\n'
         def load(text,check=False):
             sp.run(['/usr/sbin/nft']+(['-c'] if check else [])+['-f','-'],text=True,input=text,check=True,timeout=4)
@@ -84,7 +87,7 @@ def config(mask):
     if not 0<=mask<=15:raise ValueError()
     whitelist=set(re.findall(r'^local=/([a-z0-9.-]+)/$',(ROOT/'country.conf').read_text(),re.M))
     if whitelist!={x for text in GROUPS.values() for x in text.split()}:raise ValueError('review domain mapping before activation')
-    lines=['port='+str(5354 if mask==15 else 15440+mask),'bind-dynamic','listen-address=10.93.0.1','no-resolv','no-hosts','no-poll','cache-size=512','no-negcache','stop-dns-rebind','domain-needed','bogus-priv']
+    lines=['port='+str(5354 if mask==15 else 15440+mask),'bind-dynamic',*('listen-address='+p+'1' for _,p in POOLS.values()),'no-resolv','no-hosts','no-poll','cache-size=512','no-negcache','stop-dns-rebind','domain-needed','bogus-priv']
     if mask>8:
         lines[lines.index('cache-size=512')]='cache-size=0';lines.append('server=127.0.0.1#15448')
     else:lines+=['server=1.1.1.1','server=9.9.9.9']

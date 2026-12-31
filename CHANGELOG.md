@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-alpha.3 — TCP and UDP profiles
+
+- Set a default transport per account and choose TCP or UDP for each export. Both listeners use the selected VPN port, with shared account limits, DNS preferences and distinct sessions.
+- Check UDP availability as well as TCP before installation. Reserve `10.93.0.0/23` for both tunnel networks.
+- Generate a self-signed server certificate for an IPv4 address by default. Verify its fingerprint after automatic renewal. Use `--ip-ca` to request the earlier Caddy private CA behavior. Domain and externally supplied certificates retain their existing policies.
+- Expanded screenshot gallery. Fresh installations only; do not run the installer over an older deployment.
+
 ## 0.1.0-alpha.2 — English and Persian
 
 - Choose English (LTR) or Persian (RTL) on the admin and subscriber screens. Localized Excel headings and sheet direction. The CLI stays English. Telegram health alerts have an independent language setting.

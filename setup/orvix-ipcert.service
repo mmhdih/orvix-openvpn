@@ -1,0 +1,15 @@
+[Unit]
+Description=Renew ORVIX self-signed IPv4 HTTPS certificate
+ConditionPathExists=/var/lib/orvix/mode
+After=orvix-https.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/orvix/setup/ipcert.py
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=-/etc/orvix/ip-tls
+RestrictAddressFamilies=AF_UNIX AF_INET

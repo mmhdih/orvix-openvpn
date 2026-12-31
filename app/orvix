@@ -96,21 +96,30 @@ def date(d):
  until=ask('Jalali expiry, e.g. 1405/10/25 or leave blank')
  if until:d.update(until=until,clock=ask('Tehran time','00:00'))
  return d
+def protocol(label,default):
+ value=ask(label+' (tcp/udp)',default)
+ if value not in ('tcp','udp'):raise Problem('Enter tcp or udp.')
+ return value
 def limits(u=None):
  u=u or dict(cap=1,limit=100000000000,days=30);print('Use 0 for unlimited traffic, connections or days. Type ! to cancel.')
- return dict(slots=ask('Concurrent connections',u['cap']),gb=ask('Data limit (GB)',u['limit']/1e9),days=ask('Period (days)',u['days']))
-def save(n):
+ return dict(slots=ask('Concurrent connections',u['cap']),gb=ask('Data limit (GB)',u['limit']/1e9),days=ask('Period (days)',u['days']),proto=protocol('Default protocol',u.get('proto','tcp')))
+def save(n,default):
  if not re.fullmatch('[a-zA-Z][a-zA-Z0-9_-]{1,30}',n):raise Problem('Invalid username.')
- buf=call('get',n=n);folder=Path('/root/orvix-profiles');folder.mkdir(mode=0o700,exist_ok=True)
+ kind=ask('File type: 1 OpenVPN, 2 Mihomo YAML, 3 Smart OpenVPN (Linux, direct routes required)','1')
+ if kind not in ('1','2','3'):raise Problem('Enter 1, 2 or 3.')
+ fmt={'1':'ovpn','2':'mihomo','3':'linux'}[kind]
+ proto=protocol('Protocol for this file',default)
+ buf=call('get',n=n,format=fmt,proto=proto);folder=Path('/root/orvix-profiles');folder.mkdir(mode=0o700,exist_ok=True)
  if folder.is_symlink() or folder.stat().st_uid!=0:raise Problem('Unsafe export path.')
- folder.chmod(0o700);f=folder/(n+'-'+secrets.token_hex(3)+'.ovpn')
+ ext='.yaml' if fmt=='mihomo' else '.ovpn'
+ folder.chmod(0o700);f=folder/(n+'-'+fmt+'-'+proto+'-'+secrets.token_hex(3)+ext)
  with f.open('x') as stream:stream.write(buf)
  print('Private file; delete after transfer:',f)
 def create(auto):
  title('Quick create' if auto else 'Manual setup');d={} if auto else dict(n=ask('Username'),pw=password());d.update(date(limits()));r=call('quick' if auto else 'add',**d);title('User created');print('Username:',r['n'])
  if auto:print('Password:',r['pw'])
- print('Expires (Tehran):',r['end']);print('Save these credentials before leaving this screen.')
- if ask('Save the VPN profile too? (y/N)').lower()=='y':save(r['n'])
+ print('Default protocol:',r['proto'].upper());print('Expires (Tehran):',r['end']);print('Save these credentials before leaving this screen.')
+ if ask('Save the VPN profile too? (y/N)').lower()=='y':save(r['n'],r['proto'])
 def logs(n=''):
  rows=call('logs',n=n);q=ask('Search the last 150 events, or leave blank')
  for row in rows[::-1]:
@@ -119,14 +128,14 @@ def logs(n=''):
 def users():
  title('Manage users');data=call('list');names=sorted(data);print('Total:',len(names))
  for i,k in enumerate(names,1):
-  u=data[k];print(f"{i:3}  {k}  |  {u['state']}  |  {u['used']/1e9:.3f} / {u['limit']/1e9 or '∞'} GB  |  {u['end']}")
+  u=data[k];print(f"{i:3}  {k}  |  {u['state']}  |  {u['proto'].upper()}  |  {u['used']/1e9:.3f} / {u['limit']/1e9 or '∞'} GB  |  {u['end']}")
  x=ask('User number or name, blank to go back')
  if not x:raise Cancel()
  n=names[int(x)-1] if x.isdecimal() and 1<=int(x)<=len(names) else x
  if n not in data:raise Problem('User not found.')
  u=data[n];title(n+'  ·  '+u['state']);print(u['info']);print('Connection limit:',u['cap'] or 'Unlimited',' | Expires:',u['end']);print('1 Edit or extend     2 '+('Suspend' if u['on'] else 'Enable')+'     3 Change password\n4 Reset usage          5 Restart period       6 Export profile\n7 History              8 Delete permanently              0 Back')
  x=ask('Action');d=dict(n=n)
- if x=='6':return save(n)
+ if x=='6':return save(n,u['proto'])
  if x=='7':return logs(n)
  if x=='1':
   d.update(limits(u));d['extend']=ask('Extend by days','0')

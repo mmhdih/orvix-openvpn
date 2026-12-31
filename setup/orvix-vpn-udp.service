@@ -1,0 +1,25 @@
+[Unit]
+Description=ORVIX OpenVPN UDP server
+Requires=orvix-firewall.service
+Wants=orvix-panel.service orvix-dns@0.service orvix-dns@1.service orvix-dns@2.service orvix-dns@3.service orvix-dns@4.service orvix-dns@5.service orvix-dns@6.service orvix-dns@7.service orvix-dns@8.service orvix-dns@9.service orvix-dns@10.service orvix-dns@11.service orvix-dns@12.service orvix-dns@13.service orvix-dns@14.service orvix-dns@15.service
+After=orvix-firewall.service orvix-panel.service orvix-dns@0.service orvix-dns@1.service orvix-dns@2.service orvix-dns@3.service orvix-dns@4.service orvix-dns@5.service orvix-dns@6.service orvix-dns@7.service orvix-dns@8.service orvix-dns@9.service orvix-dns@10.service orvix-dns@11.service orvix-dns@12.service orvix-dns@13.service orvix-dns@14.service orvix-dns@15.service
+
+[Service]
+WorkingDirectory=/var/lib/orvix
+RuntimeDirectory=orvix-management-udp
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStartPre=/usr/sbin/nft list chain inet orvix vpnforward
+ExecStartPre=/usr/bin/python3 -IB /opt/orvix/app/access.py init udp
+ExecStart=/usr/sbin/openvpn --config /etc/orvix/server-udp.conf
+ExecStopPost=/usr/bin/python3 -IB /opt/orvix/app/access.py init udp
+Restart=on-failure
+RestartSec=5
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/orvix
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

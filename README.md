@@ -5,11 +5,11 @@
 
 ![ORVIX English dashboard in dark mode with a disposable test account](docs/dashboard.png)
 
-[English sign-in](docs/login.png) · [ورود فارسی](docs/login-fa.png) · [داشبورد فارسی](docs/dashboard-fa.png) · [Mobile](docs/mobile.png)
+[Screenshots · تصاویر پنل](#screenshots) · [English sign-in](docs/login.png) · [ورود فارسی](docs/login-fa.png) · [داشبورد فارسی](docs/dashboard-fa.png) · [Mobile](docs/mobile.png)
 
 ## Install with one command
 
-**Community 0.1.0-alpha.2** · Start with a fresh, dedicated **Debian 12** or **Ubuntu 24.04 LTS** VM with IPv4, systemd, TUN, Python 3, iproute2 and curl. Take a VM snapshot first. Avoid servers already used for hosting, Docker or another VPN. Preview release, not a security audit.
+**Community 0.1.0-alpha.3** · Start with a fresh, dedicated **Debian 12** or **Ubuntu 24.04 LTS** VM with IPv4, systemd, TUN, Python 3, iproute2 and curl. Take a VM snapshot first. Avoid servers already used for hosting, Docker or another VPN. Preview release, not a security audit.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mmhdih/orvix-openvpn/main/install.sh | bash
@@ -23,13 +23,13 @@ sudo bash install.sh --local
 ```
 
 1. Use an interactive SSH terminal. Enter the **domain or IPv4** for the panel, without `https://`, port or path. This is also the initial VPN endpoint; you can change the endpoint separately. A DNS-only A record pointing to this VM is recommended. Correct or remove stale AAAA records. Don't proxy the VPN endpoint through an HTTP CDN.
-2. Enter the **HTTPS panel port**, then the **OpenVPN TCP port**. Press Enter to accept each suggestion. The first free defaults are `443`, `8443`, `9443`, `10443` for HTTPS and `1194`, `1195`, `21194` for OpenVPN. Allow the selected TCP ports at your provider. For a public certificate leave TCP 80 or 443 reachable directly as described below. Confirm with `y`. ORVIX installs OpenVPN and dependencies, generates unique keys and enables forwarding. It does not replace existing VPN configurations or edit cloud firewall rules.
+2. Enter the **HTTPS panel port**, then the **OpenVPN port (TCP and UDP)**. Press Enter to accept each suggestion. The first free defaults are `443`, `8443`, `9443`, `10443` for HTTPS and `1194`, `1195`, `21194` for OpenVPN. Allow TCP on the panel port and **both TCP and UDP on the VPN port** at your provider. For a public certificate leave TCP 80 or 443 reachable directly as described below. Confirm with `y`. ORVIX installs OpenVPN and dependencies, generates unique keys and enables forwarding. It does not replace existing VPN configurations or edit cloud firewall rules.
 3. Wait for `HTTPS login verified locally`. In a private terminal run `sudo orvix enroll`. Save the generated address and password, scan the authenticator QR code, sign in and **delete the temporary credentials** with `sudo rm /var/lib/orvix/first-login`. Never share the QR code. An IP address requires an extra trust step below.
 4. Create a user from the web dashboard or `sudo orvix`. Share only that subscriber's link; send their credentials separately. Each subscriber can download profiles and choose DNS filters. Keep the private admin path out of screenshots and support requests.
 
 ### Choose your own ports
 
-Use two different free TCP ports from 1 to 65535. The HTTPS panel rejects port 80 and ports blocked by browsers, such as 6000. DNS reserves 5354 and 15440–15454. For example, from a reviewed checkout:
+Use two different port numbers from 1 to 65535. The VPN port must be free on both TCP and UDP. The HTTPS panel rejects port 80 and ports blocked by browsers, such as 6000. DNS reserves 5354 and 15440–15454. For example, from a reviewed checkout:
 
 ```bash
 sudo bash install.sh --local --check --panel-port 8448 --vpn-port 12197
@@ -37,6 +37,12 @@ sudo bash install.sh --local --panel-port 8448 --vpn-port 12197
 ```
 
 Each flag skips its own port prompt. The installer still asks for the hostname and confirmation. The initial profiles use the chosen VPN port. If OpenVPN takes 80 or 443, that port is no longer an option for certificate validation.
+
+### Choose TCP or UDP for each configuration
+
+Set the default protocol when creating or editing a subscriber. Select **UDP** or **TCP** again at download time to export another file for the same account. TCP is the initial default. Changing the selection does not disconnect a device or disable the other protocol. Reimport the downloaded file to use it.
+
+For example, a laptop can use TCP and a phone can use UDP on the same subscription. If the connection limit is one, the second device must wait. Both transports share the data allowance, expiration date, DNS preferences and session limit. The session list identifies the actual protocol in use.
 
 ### HTTPS and automatic renewal
 
@@ -46,7 +52,10 @@ Each flag skips its own port prompt. The installer still asks for the hostname a
 | Domain, 80 occupied, 443 free | TLS-ALPN-01 on 443. HTTPS stays on your selected port. No existing web server is stopped. |
 | Domain, 443 occupied, 80 free | HTTP-01 on 80, HTTPS on your selected port (default fallback: 8443, 9443, 10443). |
 | Both unavailable | Provide a certificate obtained via DNS-01 with `--cert-dir` or use an IP. No silent downgrade to HTTP. |
-| IPv4 address | HTTPS with a per-installation private CA. Transfer **only** its public root via authenticated SSH and verify the fingerprint before trusting it. A browser won't trust it automatically. |
+| IPv4 address, no domain | Self-signed HTTPS certificate for this IP, generated locally and renewed by `orvix-ipcert.timer`. No public CA or validation port needed. |
+| IPv4 with `--ip-ca` | Optional Caddy private CA, for clients managed with a dedicated trust store. |
+
+**Self-signed means encrypted, not automatically trusted.** Before login, compare the certificate’s SHA-256 fingerprint with `sudo /opt/orvix/check` over trusted SSH. Repeat after renewal: the fingerprint changes. Do not ignore a mismatch. Use a domain for publicly trusted HTTPS.
 
 A free local port need not be reachable externally. The panel port is not an arbitrary ACME validation port. Caddy renews the certificates it issues while the HTTPS service is running. Keep the challenge ports reachable for domain renewal. Imported certificates remain manual. The network screen shows the configured renewal policy, not proof of a future renewal. See [certificate operations](docs/operations.md), [Let's Encrypt challenge types](https://letsencrypt.org/docs/challenge-types/) and [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https).
 
@@ -58,9 +67,28 @@ A free local port need not be reachable externally. The panel port is not an arb
 - **Optional** ad/tracker and IR/CN/RU DNS lists. All four start off; each user can choose independently unless a manager locks a setting. No preset country-wide IP blocking or direct routes. DNS rules do not cover encrypted DNS or all domains in a country.
 - Optional service health alerts with **your own** Telegram bot. Run `sudo orvix telegram` to choose English or Persian and opt in. No bot, relay, private domain or cloud account required for installation.
 
+## Screenshots
+
+These are real screens from a disposable installation with fictional subscribers. Atlas has a UDP default and two active connections. The admin can export a TCP file without changing that default.
+
+| Choose a protocol for one file | Monitor both connections |
+|---|---|
+| ![Admin exporting a standard TCP profile for Atlas](docs/download.png) | ![Atlas connected over TCP and UDP, with separate disconnect controls](docs/sessions.png) |
+| **Service health and self-signed HTTPS** | **Plans and shared limits** |
+| ![Network health including both VPN services and certificate renewal](docs/network.png) | ![Subscription plans with shared data and connection limits](docs/plans.png) |
+| **Subscriber downloads · English** | **پرتال مشترک · فارسی** |
+| ![Choose the protocol before downloading OpenVPN or Mihomo](docs/subscriber.png) | ![انتخاب پروتکل فایل در پرتال فارسی](docs/subscriber-fa.png) |
+
+<details>
+<summary>Creating a profile and downloading on mobile · ساخت پروفایل و دانلود در موبایل</summary>
+
+<p align="center"><img src="docs/create-fa.png" width="42%" alt="ساخت اشتراک با پروتکل پیش‌فرض UDP"> <img src="docs/mobile-portal.png" width="39%" alt="دانلود پروفایل در موبایل"></p>
+
+</details>
+
 ## Tested scope
 
-The matrix summarizes the Community preview series. See [version-specific tests](docs/testing.md) for what was rechecked in alpha.2.
+The matrix summarizes the Community preview series. See [version-specific tests](docs/testing.md) for what was rechecked in alpha.3.
 
 | Platform | Verification |
 |---|---|

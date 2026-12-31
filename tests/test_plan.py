@@ -72,7 +72,12 @@ class InstallPlan(unittest.TestCase):
             self.assertNotIn('Referrer-Policy no-referrer', text)
 
     def test_private_ip(self):
-        self.assertEqual(choose('192.0.2.10',{9443})[2],'private')
+        self.assertEqual(choose('192.0.2.10',{9443})[2],'self-signed')
+        self.assertEqual(choose('192.0.2.10',{9443},True)[2],'provided')
+        conf = caddy('192.0.2.10', 9443, 'self-signed')
+        self.assertIn('auto_https off', conf)
+        self.assertIn('tls /etc/orvix/ip-tls/current/fullchain.pem /etc/orvix/ip-tls/current/key.pem', conf)
+        self.assertNotIn('issuer acme', conf)
         with self.assertRaises(ValueError): choose('192.0.2.10',set())
 
     def test_input(self):

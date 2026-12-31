@@ -63,7 +63,7 @@ def configure():
 
 def monitor():
     if not CONFIG.exists():return
-    names=['orvix-vpn','orvix-panel','orvix-https','orvix-firewall']+[f'orvix-dns@{i}' for i in range(16)]
+    names=['orvix-vpn','orvix-vpn-udp','orvix-panel','orvix-https','orvix-firewall']+[f'orvix-dns@{i}' for i in range(16)]
     states=subprocess.run(['systemctl','is-active',*names],text=True,capture_output=True,timeout=8).stdout.splitlines()
     if len(states)!=len(names):raise SystemExit('Service status unavailable.')
     failed=[name for name,state in zip(names,states) if state!='active']

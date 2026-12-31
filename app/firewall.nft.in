@@ -4,23 +4,27 @@ table inet orvix {
  chain dnschoices { }
  chain predns { type nat hook prerouting priority -101; policy accept; }
  chain input { type filter hook input priority -5; policy accept;
- iifname != "lo" ip daddr 10.93.0.1 meta l4proto { tcp, udp } th dport 15440-15454 jump dnschoices
- iifname != "lo" ip daddr 10.93.0.1 meta l4proto { tcp, udp } th dport 15440-15454 drop
- iifname "tunorvix" ip saddr @valid ip daddr 10.93.0.1 meta l4proto { tcp, udp } ct status dnat th dport 5354 counter jump accounts
- iifname != "lo" ip daddr 10.93.0.1 meta l4proto { tcp, udp } th dport 5354 drop
- iifname "tunorvix" drop
+ iifname != "lo" ip daddr { 10.93.0.1, 10.93.1.1 } meta l4proto { tcp, udp } th dport { 5354, 15440-15454 } jump dnschoices
+ iifname != "lo" ip daddr { 10.93.0.1, 10.93.1.1 } meta l4proto { tcp, udp } th dport { 5354, 15440-15454 } drop
+ iifname { "tunorvix", "tunorvixudp" } drop
  }
 
  chain vpnforward { type filter hook forward priority -5; policy accept;
- iifname "tunorvix" meta nfproto ipv6 drop
- iifname "tunorvix" tcp dport 25 counter drop
- iifname "tunorvix" ip daddr { 0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.168.0.0/16,224.0.0.0/3 } drop
- iifname "tunorvix" oifname "@WAN@" ip saddr @valid jump accounts
- iifname "@WAN@" oifname "tunorvix" ct state established,related ip daddr @valid jump accounts
- iifname "tunorvix" drop
- oifname "tunorvix" drop
+ iifname { "tunorvix", "tunorvixudp" } meta nfproto ipv6 drop
+ iifname "tunorvix" ip saddr != 10.93.0.0/24 drop
+ iifname "tunorvixudp" ip saddr != 10.93.1.0/24 drop
+ oifname "tunorvix" ip daddr != 10.93.0.0/24 drop
+ oifname "tunorvixudp" ip daddr != 10.93.1.0/24 drop
+ iifname { "tunorvix", "tunorvixudp" } tcp dport 25 counter drop
+ iifname { "tunorvix", "tunorvixudp" } meta l4proto { tcp, udp } th dport 53 drop
+ iifname { "tunorvix", "tunorvixudp" } ip daddr { 0.0.0.0/8,10.0.0.0/8,100.64.0.0/10,127.0.0.0/8,169.254.0.0/16,172.16.0.0/12,192.168.0.0/16,224.0.0.0/3 } drop
+ iifname { "tunorvix", "tunorvixudp" } oifname "@WAN@" ip saddr @valid jump accounts
+ iifname "@WAN@" oifname { "tunorvix", "tunorvixudp" } ct state established,related ip daddr @valid jump accounts
+ iifname { "tunorvix", "tunorvixudp" } drop
+ oifname { "tunorvix", "tunorvixudp" } drop
  }
  chain post { type nat hook postrouting priority srcnat; policy accept;
  iifname "tunorvix" oifname "@WAN@" ip saddr 10.93.0.0/24 masquerade
+ iifname "tunorvixudp" oifname "@WAN@" ip saddr 10.93.1.0/24 masquerade
  }
 }

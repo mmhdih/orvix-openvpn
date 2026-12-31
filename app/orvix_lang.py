@@ -47,6 +47,8 @@ def renewal_policy(mode):
         return T('خودکار · دامنه', 'Automatic · domain')
     if mode == 'private':
         return T('خودکار · مرجع خصوصی', 'Automatic · private CA')
+    if mode == 'self-signed':
+        return T('خودکار · گواهی خودامضا', 'Automatic · self-signed IP')
     if mode == 'provided':
         return T('دستی · گواهی واردشده', 'Manual · imported')
     return T('نامشخص', 'Unknown')

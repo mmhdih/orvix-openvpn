@@ -17,6 +17,7 @@ from base64 import b64encode
 from pathlib import Path
 
 from orvix_lang import en, T, switcher
+from transport import protocol, validate_protocol
 
 SESSION = 3600
 GRANT = 900
@@ -148,6 +149,9 @@ button{color:var(--a)}button svg{flex:none}button.primary{background:var(--btn);
 button:disabled{background:var(--bg);color:var(--sub);border-color:var(--line);cursor:not-allowed}
 button:active:not(:disabled){transform:scale(.985)}
 button[type=submit]:not(.identity button),#filterSettings button{width:100%}.actions{gap:10px}
+.protocol{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-block:0 12px}
+.protocol select{flex:none;min-width:88px;background:var(--bg)}
+#downloads input{margin-bottom:10px}
 label{display:block;font-weight:550}input{display:block;width:100%;background:var(--bg);margin:5px 0 16px;direction:ltr;unicode-bidi:isolate;font-weight:400}
 a{color:var(--a);text-underline-offset:.22em;text-decoration-thickness:1px;min-height:44px}
 summary{font-weight:650;min-height:48px;line-height:1.6;padding:12px 2px}details[open] > summary, strong{color:var(--a)}
@@ -251,8 +255,8 @@ def _guide():
             'اگر دستگاهت گوگل پلی دارد، برنامه را نصب کن و گزینهٔ وارد کردن پروفایل از فایل را بزن. فایل عادی را از دانلودها انتخاب کن. در دستگاه‌های مدیریت‌شده ممکن است دسترسی مدیر لازم باشد.',
             'If Google Play is available, install OpenVPN for Android. Import a profile from a file and select the standard file in Downloads. Managed devices may require administrator approval.')))
     out += device('other', T('روتر و دستگاه‌های دیگر', 'Routers and other devices'), '<p>' + T(
-        'اگر دستگاه از OpenVPN Client با TCP، گواهی شخصی، نام و رمز و <bdi>tls-crypt</bdi> پشتیبانی می‌کند، فایل عادی را وارد کن. در غیر این صورت از برنامه روی گوشی یا رایانه استفاده کن.',
-        'Import the standard file if your device supports an OpenVPN client with TCP, a personal certificate, username and password, and tls-crypt. Otherwise, use an app on your phone or computer.') + '</p>')
+        'اگر دستگاه از OpenVPN Client با پروتکل انتخابی (TCP یا UDP)، گواهی شخصی، نام و رمز و <bdi>tls-crypt</bdi> پشتیبانی می‌کند، فایل عادی را وارد کن. در غیر این صورت از برنامه روی گوشی یا رایانه استفاده کن.',
+        'Import the standard file if your device supports an OpenVPN client with your chosen protocol (TCP or UDP), a personal certificate, username and password, and tls-crypt. Otherwise, use an app on your phone or computer.') + '</p>')
     out += '</div><p class=notice>' + T(
         'نام و رمز اشتراک را در برنامه وارد کن و اتصال را روشن کن. فایل حاوی کلید خصوصی است؛ آن را برای کسی نفرست. اگر نشانی سرور تغییر کرد، از همین لینک فایل جدید بگیر و جایگزین کن.',
         'Enter your subscription username and password in the app and connect. Never share the file: it contains your private key. If the server address changes, download a replacement here.') + '</p>'
@@ -386,8 +390,9 @@ def _details(g, n, u, path):
     body += item(T('آخرین تغییر مقصد اتصال', 'Server address last changed'), g['jal'](Path('endpoint').stat().st_mtime),
                  T('اگر مقصد عوض شده، فایل تازه را دانلود و دوباره در برنامه وارد کن.',
                    'If the address changed, download a new profile and import it again.'))
-    return body + '</div><small>' + T('نامحدود یعنی بدون سقف شخصی؛ ظرفیت کل شبکه مشترک است.',
-        'Unlimited means no individual limit. Network capacity is shared.') + '</small></section>'
+    body += item(T('پروتکل پیش‌فرض', 'Default protocol'), protocol(u).upper())
+    return body + '</div><small>' + T('مصرف و سقف اتصال بین TCP و UDP مشترک است. نامحدود یعنی بدون سقف شخصی؛ ظرفیت کل شبکه مشترک است.',
+        'TCP and UDP share data and connection limits. Unlimited means no individual limit. Network capacity is shared.') + '</small></section>'
 
 
 def _status(state):
@@ -413,6 +418,14 @@ def _renewal(g, n, form):
                 'This sends a request to the administrator. It does not automatically change your expiry date or data limit.') + '</p>'
             body += form('userRenew') + '<button type=submit>' + T('ثبت درخواست تمدید', 'Request renewal') + '</button></form>'
     return body + '</section>'
+
+
+def protocol_select(user, *, default=False):
+    current = protocol(user)
+    label = T('پروتکل پیش‌فرض', 'Default protocol') if default else T('پروتکل این فایل', 'Protocol for this file')
+    options = ''.join(f'<option value={p}{" selected" if p == current else ""}>{p.upper()}</option>'
+                      for p in ('tcp', 'udp'))
+    return f'<label class=protocol>{label}<select name=proto dir=ltr>{options}</select></label>'
 
 
 def _smart_guide(g, n, form):
@@ -449,7 +462,8 @@ def _smart_guide(g, n, form):
         f'بارگذاری {count:,} مسیر ممکن است چند دقیقه طول بکشد. با دسترسی مدیر، {command} را با مسیر فایل در ترمینال اجرا کن و تا تکمیل اتصال صبر کن. پس از تغییر فهرست، فایل تازه بگیر. برای بازگشت، اتصال را قطع و فایل عادی را اجرا کن.',
         f'Routes to load: {count:,}. This may take a few minutes. In a terminal with administrator privileges, run {command} with your file path and wait for the connection. Download a new file when the list changes. To switch back, disconnect and use the standard file.') + '</p>'
     body += form('userSmart') + '<label>' + T('رمز اشتراک', 'Subscription password')
-    body += '<input dir=ltr type=password name=pw required autocomplete=off></label><button type=submit>'
+    body += '<input dir=ltr type=password name=pw required autocomplete=off></label>'
+    body += protocol_select(g['users'][n]) + '<button type=submit>'
     return body + T('دانلود هوشمند لینوکس', 'Download smart OVPN for Linux') + '</button></form></section>'
 
 
@@ -472,11 +486,10 @@ def _account(h, g, row):
     body = f'<div class=stack><div class=columns><div class=stack><section class=box><div class="row identity"><h2><bdi dir=ltr>{esc(n)}</bdi></h2><div class=row><span class="{badge}">{_state(u)}</span>'
     body += form('userLogout') + '<button type=submit>' + T('خروج', 'Sign out') + '</button></form></div></div>'
     if enabled:
-        body += '<section class=stack id=downloads><h2>' + T('دانلود پروفایل', 'Download profiles') + '</h2><p>'
-        body += T('رمز اشتراک را دوباره وارد کن و فایل مناسب برنامه‌ات را بگیر.',
-                  'Re-enter your password and choose the file for your app.') + '</p>'
-        body += form('') + '<label>' + T('رمز اشتراک', 'Subscription password')
-        body += '<input dir=ltr required type=password name=pw autocomplete=current-password maxlength=64></label><div class=actions>'
+        body += '<section class=stack id=downloads><h2>' + T('دانلود پروفایل', 'Download profiles') + '</h2>'
+        body += form('') + '<label>' + T('رمز اشتراک را دوباره وارد کن', 'Re-enter your password')
+        body += '<input dir=ltr required type=password name=pw autocomplete=current-password maxlength=64></label>'
+        body += protocol_select(u) + '<div class=actions>'
         body += '<button type=submit class=primary name=op value=userMihomo>' + _DOWNLOAD_ICON + '<span>'
         body += T('دانلود هوشمند <bdi>Mihomo · YAML</bdi>', 'Download smart <bdi>Mihomo · YAML</bdi>') + '</span></button>'
         body += '<button type=submit name=op value=userFile>' + _DOWNLOAD_ICON + '<span>'
@@ -526,53 +539,81 @@ def _digest(token):
     return hashlib.sha256(token.encode()).digest()
 
 
-def mihomo(n,ac):
+def profile(g, n, options):
+    """Render an eligible account's download without changing its saved default."""
+    user = g['users'].get(n)
+    if not user or not g['ac'].enabled(user) or not Path('ccd', n).is_file():
+        raise ValueError('Profile unavailable')
+    proto = protocol(options, user)
+    kind = options.get('format', 'ovpn')
+    if kind == 'mihomo':
+        return mihomo(n, g['ac'], proto), f'{n}-smart-{proto}.yaml'
+    if kind not in ('ovpn', 'linux'):
+        raise ValueError('Invalid profile format')
+    routes = ''
+    if kind == 'linux':
+        routes = g['smart_routes']() if g['direct'](n) else ''
+        if not routes:
+            raise ValueError('Direct routes unavailable')
+    host = Path('endpoint').read_text().strip()
+    client = 'tcp-client' if proto == 'tcp' else 'udp'
+    data = (f'client\ndev tun\nproto {client}\nremote {host}\nnobind\n'
+            'remote-cert-tls server\nverify-x509-name orvix-server name\ntls-version-min 1.2\n'
+            'allow-compression no\nauth-user-pass\nauth-nocache\n')
+    for tag, path in [('ca', 'ca.pem'), ('cert', f'users/{n}.pem'), ('key', f'users/{n}.key'),
+                      ('tls-crypt', 'control.key')]:
+        data += f'<{tag}>\n' + Path(path).read_text() + f'</{tag}>\n'
+    # The panel reply helper appends .ovpn to non-YAML downloads.
+    return data + routes, f'{n}-linux-smart-{proto}' if routes else f'{n}-{proto}'
+
+
+def mihomo(n, ac, proto='tcp'):
     import ipaddress
-    host,port=Path('endpoint').read_text().split()
-    port=int(port);endpoint_domain=False
+    host,port_text=Path('endpoint').read_text().split()
+    port=int(port_text);endpoint_domain=False
     try:host=str(ipaddress.IPv4Address(host))
     except ipaddress.AddressValueError:
         if len(host)>253 or not re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}',host):raise ValueError()
         endpoint_domain=True
     if not 1<=port<=65535:raise ValueError()
-    proxy=dict(name='VPN',type='openvpn',server=host,port=port,proto='tcp',udp=True,username=n,password=ac.mh_secret(n))
+    # udp permits UDP traffic inside the VPN. Only proto selects the tunnel transport.
+    proxy=dict(name='VPN',type='openvpn',server=host,port=port,proto=validate_protocol(proto),udp=True,username=n,password=ac.mh_secret(n))
     for k,f in [('ca','server.pem'),('cert','users/'+n+'.pem'),('key','users/'+n+'.key'),('tls-crypt','control.key')]:proxy[k]=Path(f).read_text()
     if proxy['ca'].count('BEGIN CERTIFICATE')!=1 or 'PRIVATE KEY' in proxy['ca']:raise ValueError()
     direct_enabled=not Path('auth',n+'.no-direct').exists()
-    domains=[]
+    domains: list[str] = []
     nets=[ipaddress.IPv4Network((r.split()[2], r.split()[3])) for r in ac.routes(n).splitlines()]
     if not direct_enabled:domains=[];nets=[]
     rules=['DOMAIN-SUFFIX,'+x+',DIRECT' for x in domains]+['IP-CIDR,'+str(x)+',DIRECT' for x in nets]+['MATCH,VPN']
-    dns={'enable':True,'ipv6':False,'enhanced-mode':'fake-ip','nameserver':['udp://1.1.1.1:53#VPN'],'nameserver-policy':{'+.'+x:['system'] for x in domains}}
+    policy = {'+.'+x:['system'] for x in domains}
+    dns={'enable':True,'ipv6':False,'enhanced-mode':'fake-ip','nameserver':['udp://1.1.1.1:53#VPN'],'nameserver-policy':policy}
     tun={'enable':True,'stack':'mixed','auto-route':True,'auto-detect-interface':True,'dns-hijack':['any:53','tcp://any:53'],'route-exclude-address':[host+'/32']}
     if endpoint_domain:
         tun.pop('route-exclude-address')
         dns['proxy-server-nameserver']=['system']
         dns['fake-ip-filter']=[host]
-        dns['nameserver-policy'][host]=['system']
+        policy[host]=['system']
     config={'mode':'rule','allow-lan':False,'ipv6':False,'log-level':'warning','tun':tun,'dns':dns,'proxies':[proxy]}
     return json.dumps(config)[:-1]+',"rules":['+',\n'.join(map(json.dumps,rules))+']}\n'
 
-def _download(h, g, n, grant=None, *, smart=False):
+def _download(h, g, n, grant=None, *, options=None):
     error = T('فایل در دسترس نیست. وضعیت اشتراک را بررسی کن یا از مدیر لینک تازه بگیر.',
               'This file is unavailable. Check your subscription or ask the administrator for a new link.')
     g['tick']()
     if n not in g['users'] or not g['ac'].enabled(g['users'][n]):
         return _error(h, error, 403, g)
+    options = options or {'format': 'ovpn'}
     try:
-        if smart=='mh':
-            data=mihomo(n,g['ac'])
-            g['ac'].audit(n,'دریافت هوشمند Mihomo')
-            h.reply(data,name=n+'-smart.yaml');return True
-        data = g['profile'](n, smart=True) if smart else g['profile'](n)
+        data, name = profile(g, n, options)
     except (OSError, ValueError):
         return _error(h, error, 409, g)
     if grant:
         if grant['until'] <= time.monotonic() or grant['version'] != _version(g,n):
             return _error(h, error, 410)
-    event = 'دریافت هوشمند لینوکس' if smart else 'دریافت از حساب شخصی'
-    g['ac'].audit(n,'دریافت با پیوند یک‌بارمصرف' if grant else event)
-    h.reply(data, name=n+'-linux-smart' if smart else n)
+    event = {'mihomo': 'دریافت هوشمند Mihomo', 'linux': 'دریافت هوشمند لینوکس',
+             'ovpn': 'دریافت از حساب شخصی'}
+    g['ac'].audit(n, 'دریافت با پیوند یک‌بارمصرف' if grant else event[options['format']])
+    h.reply(data, name=name)
     return True
 
 
@@ -664,7 +705,8 @@ def post(h, g, d):
             g['ac'].audit(n, 'تأیید ناموفق رمز برای دانلود')
             return _error(h, T('رمز تأیید نشد. به حساب برگرد و دوباره تلاش کن.',
                                'Password verification failed. Return to your subscription and try again.'), 403, g)
-        return _download(h,g,n,smart='mh' if op=='userMihomo' else op=='userSmart')
+        kind = {'userFile':'ovpn', 'userSmart':'linux', 'userMihomo':'mihomo'}[op]
+        return _download(h, g, n, options=dict(format=kind, proto=protocol(d, g['users'][n])))
     h.reply('',403)
     return True
 

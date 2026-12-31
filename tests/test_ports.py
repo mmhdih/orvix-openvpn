@@ -50,11 +50,18 @@ class PortDialogue(unittest.TestCase):
         self.run_cli(answers=['Panel.Example.org', '', '', 'y'])
         self.assertEqual(len(self.prompts), 4)
         for expected, prompt in zip(('domain or IPv4', 'HTTPS panel port [443]',
-                                     'OpenVPN TCP port [1194]', '[y/N]'), self.prompts):
+                                     'OpenVPN TCP + UDP port [1194]', '[y/N]'), self.prompts):
             self.assertIn(expected, prompt)
         self.configure.assert_called_once_with('ens3', 'panel.example.org', 443, 'auto', 1194, None)
         self.run_cli(answers=['192.0.2.10', '', '', 'yes'], busy={443, 8443, 1194, 1195})
-        self.configure.assert_called_once_with('ens3', '192.0.2.10', 9443, 'private', 21194, None)
+        self.configure.assert_called_once_with('ens3', '192.0.2.10', 9443, 'self-signed', 21194, None)
+
+    def test_local_ca_is_opt_in_and_not_for_domains(self):
+        self.run_cli(['--ip-ca'], ['192.0.2.10', '', '', 'yes'])
+        self.configure.assert_called_once_with('ens3', '192.0.2.10', 443, 'private', 1194, None)
+        with self.assertRaisesRegex(SystemExit, 'IPv4'):
+            self.run_cli(['--ip-ca'], ['panel.example.org', '', ''])
+        self.dependencies.assert_not_called()
 
     def test_custom_flags_skip_only_their_own_questions(self):
         self.run_cli(['--panel-port', '22000', '--vpn-port=22222'], ['panel.example.org', 'y'])
@@ -64,7 +71,7 @@ class PortDialogue(unittest.TestCase):
         self.assertIn('HTTPS panel port [8443]', self.prompts[1])
         self.configure.assert_called_once_with('ens3', 'panel.example.org', 8443, 'http', 443, None)
         self.run_cli(['--panel-port', '1194'], ['panel.example.org', '', 'y'], busy={80})
-        self.assertIn('OpenVPN TCP port [1195]', self.prompts[1])
+        self.assertIn('OpenVPN TCP + UDP port [1195]', self.prompts[1])
         self.configure.assert_called_once_with('ens3', 'panel.example.org', 1194, 'tls-alpn', 1195, None)
 
     def test_interactive_retries_and_no_silent_substitution(self):
@@ -79,8 +86,18 @@ class PortDialogue(unittest.TestCase):
         self.run_cli(['--check', '--panel-port', '24567', '--vpn-port', '80'],
                      busy={1194, 1195, 21194, 8443, 9443, 10443})
         self.assertEqual(self.prompts, [])
-        self.assertIn('HTTPS panel: TCP 24567 | OpenVPN: TCP 80', self.output.getvalue())
+        self.assertIn('HTTPS panel: TCP 24567 | OpenVPN: TCP + UDP 80', self.output.getvalue())
         self.assertIn('[443]', self.output.getvalue())
+        self.dependencies.assert_not_called()
+
+    def test_udp_conflict_at_selection_and_confirmation(self):
+        conflict = (1194, socket.SOCK_DGRAM)
+        self.run_cli(['--check'], busy={conflict})
+        self.assertIn('TCP + UDP 1195', self.output.getvalue())
+        with self.assertRaisesRegex(SystemExit, 'UDP 1194'):
+            self.run_cli(['--check', '--vpn-port', '1194'], busy={conflict})
+        with self.assertRaisesRegex(SystemExit, 'UDP 1194'):
+            self.run_cli(answers=['panel.example.org', '', '', 'y'], after_confirmation={conflict})
         self.dependencies.assert_not_called()
 
     def test_invalid_flags_fail_without_prompt_or_installation(self):

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check ORVIX self-signed IPv4 HTTPS certificate daily
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

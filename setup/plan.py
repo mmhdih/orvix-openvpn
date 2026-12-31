@@ -63,7 +63,7 @@ def choose(value, free, external=False, *, panel_port=None, vpn_port=None):
     if external:
         mode = 'provided'
     elif ip:
-        mode = 'private'
+        mode = 'self-signed'
     elif {80, 443} <= available:
         mode = 'auto'
     elif 443 in available:
@@ -80,6 +80,8 @@ def choose(value, free, external=False, *, panel_port=None, vpn_port=None):
 def caddy(host, port, mode):
     if mode == 'private':
         tls = 'tls internal'
+    elif mode == 'self-signed':
+        tls = 'tls /etc/orvix/ip-tls/current/fullchain.pem /etc/orvix/ip-tls/current/key.pem'
     elif mode == 'provided':
         tls = 'tls /etc/orvix/tls/fullchain.pem /etc/orvix/tls/key.pem'
     else:
@@ -91,7 +93,7 @@ def caddy(host, port, mode):
     return f"""{{
     admin off
     default_sni {host}
-    auto_https {'off' if mode == 'provided' else 'disable_redirects'}
+    auto_https {'off' if mode in ('provided', 'self-signed') else 'disable_redirects'}
     skip_install_trust
     servers {{
         protocols h1 h2

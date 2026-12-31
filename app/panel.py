@@ -97,7 +97,7 @@ def change(n,op,d):
    if not (gb==0 or 0.001<=gb<=100000) or not 0<=k<=253 or not 0<=days<=730 or not 0<=extend<=730:raise ValueError()
    if k and k<len(active):raise OverflowError()
    v.pop('slots',None);v['cap']=k
-   v.update(limit=round(gb*10**9),days=days)
+   v.update(limit=round(gb*10**9),days=days,proto=protocol(d,u))
    if extend and u.get('waiting'):raise PanelError(T('این اشتراک هنوز شروع نشده؛ طول دوره را تغییر بده.','This subscription has not started. Change its duration instead.'))
    if extend:v['end']=(now if u['end']==NEVER else max(u['end'],now))+extend*86400
    elif not days and not d.get('until'):v.update(end=NEVER,waiting=False)
@@ -121,27 +121,20 @@ def change(n,op,d):
   except Exception:users[n]=u;sync();raise
  if op=='reset':ac.audit(n,'archive',rx=u['used'])
  return fresh
-def add(n,gb,days,password,k=1,end=None,waiting=False):
+def add(n,gb,days,password,k=1,end=None,waiting=False,proto='tcp'):
+ validate_protocol(proto)
  if not re.fullmatch('[a-zA-Z][a-zA-Z0-9_-]{1,30}',n) or n in users or n in ('DEFAULT','orvix-server') or len(users)>=253 or not ((gb==0 or 0.001<=gb<=100000) and 0<=days<=730):raise ValueError()
  if P('auth',n+'.retired').exists():raise PanelError(T('این نام قبلاً حذف شده. برای جلوگیری از استفادهٔ گواهی قدیمی، نام دیگری انتخاب کن.','This name has been retired. Choose a different name to prevent reuse of an earlier certificate.'))
  if not 0<=k<=253:raise ValueError()
  if end and not days:days=max(1,(end-int(time.time())+86399)//86400)
  if not days:waiting=False;end=NEVER
  ids=free(1);ac.store(n,password)
- f='users/'+n;run('openssl','req','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes','-subj','/CN='+n,'-keyout',f+'.key','-out',f+'.req');run('openssl','x509','-req','-in',f+'.req','-CA','ca.pem','-CAkey','ca.key','-days','740','-out',f+'.pem','-extfile','ext');run('openssl','verify','-purpose','sslclient','-CAfile','ca.pem',f+'.pem');users[n]=dict(id=ids[0],cap=k,days=days,waiting=waiting,end=end or int(time.time())+(730 if waiting else days)*86400,limit=int(gb*10**9),on=True,used=0);portal.stable(n,new=True);sync()
+ f='users/'+n;run('openssl','req','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-nodes','-subj','/CN='+n,'-keyout',f+'.key','-out',f+'.req');run('openssl','x509','-req','-in',f+'.req','-CA','ca.pem','-CAkey','ca.key','-days','740','-out',f+'.pem','-extfile','ext');run('openssl','verify','-purpose','sslclient','-CAfile','ca.pem',f+'.pem');users[n]=dict(id=ids[0],proto=proto,cap=k,days=days,waiting=waiting,end=end or int(time.time())+(730 if waiting else days)*86400,limit=int(gb*10**9),on=True,used=0);portal.stable(n,new=True);sync()
 import ipaddress
 from functools import lru_cache
 def smart_routes():
  return ''.join(f'route {net.network_address} {net.netmask} net_gateway\n' for net in paths())
 
-def profile(n,smart=False):
- if n not in users or not P('ccd',n).exists():raise ValueError()
- if not P('endpoint').is_file():raise ValueError()
- host=P('endpoint').read_text().strip()
- a='client\ndev tun\nproto tcp-client\nremote '+host+'\nnobind\nremote-cert-tls server\nverify-x509-name orvix-server name\ntls-version-min 1.2\nallow-compression no\nauth-user-pass\nauth-nocache\n'
- for tag,path in [('ca','ca.pem'),('cert','users/'+n+'.pem'),('key','users/'+n+'.key'),('tls-crypt','control.key')]:a+=f'<{tag}>\n'+P(path).read_text()+f'</{tag}>\n'
- if smart and not direct(n):raise ValueError()
- return a+smart_routes() if smart else a
 import bcrypt,base64
 manfile=P('auth/managers.json')
 man=json.loads(manfile.read_text()) if manfile.exists() else {'owner':'admin','ops':{}}
@@ -222,13 +215,22 @@ def page(csrf,me,sid):
  font=b64encode(P('/opt/orvix/app/font.woff2').read_bytes()).decode();r=report();c=shield.config();esc=html.escape
  def form(op,n=''):return f'<form method=post><input type=hidden name=csrf value="{csrf}"><input type=hidden name=n value="{n}"><input type=hidden name=op value="{op}">'
  def btn(op,text,n=''):return form(op,n)+f'<button class="{op}">{text}</button></form>'
+ has_routes=bool(ac.routes('').strip())
+ def download(n='',user=None):
+  choices='<option value=ovpn>OpenVPN · OVPN</option><option value=mihomo>Mihomo · YAML</option>'
+  if has_routes and (not n or direct(n)):
+   choices+='<option value=linux>'+T('هوشمند لینوکس · OVPN','Linux smart · OVPN')+'</option>'
+  return (form('get',n)+'<label>'+T('نوع فایل','File type')+'<select name=format>'+choices+'</select></label>'
+          +portal.protocol_select(user or {})+'<p class=soft>'+T('این انتخاب فقط برای همین فایل است. فایل را خصوصی نگه دار.',
+          'This choice applies only to this file. Keep the file private.')+'</p><button class=primary type=submit>'
+          +T('دانلود فایل اتصال','Download connection file')+'</button></form>')
  def num(key,title,val,maxv,low=1,step=1,required=True):
   attr='required' if required else '' if key=='extend' else 'placeholder="'+T('نامحدود','Unlimited')+'"'
   return f'<label>{title}<input type=number name={key} min={low} max={maxv} step={step} value="{val}" {attr}></label>'
  def mod(key,title,body):
   return f'<dialog id="{key}" aria-labelledby="title-{key}"><div class=row><h2 id="title-{key}">{title}</h2><button class=close type=button aria-label="{T("بستن","Close")}">×</button></div>{body}</dialog>'
  def fields(g,d,k):
-  return ('<p class=soft>'+T('برای تعداد اتصال، حجم و طول دوره، صفر یا خالی یعنی نامحدود.','For unlimited connections, data or duration, enter 0 or leave the field blank.')+'</p>'
+  return ('<p class=soft>'+T('برای تعداد اتصال، حجم و طول دوره، صفر یا خالی یعنی نامحدود. سقف‌ها بین TCP و UDP مشترک‌اند.','For unlimited connections, data or duration, enter 0 or leave the field blank. TCP and UDP share these limits.')+'</p>'
    +num('slots',T('سقف اتصال هم‌زمان','Concurrent connections'),k,253,0,required=False)
    +num('gb',T('حجم مشترک (گیگابایت)','Shared data (GB)'),g,100000,0,'any',False)
    +num('days',T('طول دوره (روز)','Duration (days)'),d,730,0,required=False))
@@ -348,20 +350,21 @@ dialog{width:min(500px,94%);max-height:90vh;max-height:90dvh;overflow:auto;color
    if k:count+=T(' از ',' of ')+str(k)+T(' اتصال',' connection' if k==1 else ' connections')
    else:count+=T(' اتصال · نامحدود',' connection · Unlimited' if count=='1' else ' connections · Unlimited')
   h+=f'''<article data-state="{state}" data-user="{n}" data-limit="{k}">
-<div><div class=row><input type=checkbox class=pick aria-label="{T('انتخاب','Select')} {n}"><h3><bdi dir=ltr>{n}</bdi></h3><span class="{badge}">{states[state]}</span></div>
+<div><div class=row><input type=checkbox class=pick aria-label="{T('انتخاب','Select')} {n}"><h3><bdi dir=ltr>{n}</bdi></h3><small class=defaultProto>{T("پیش‌فرض","Default")} · <bdi dir=ltr>{protocol(u).upper()}</bdi></small><span class="{badge}">{states[state]}</span></div>
 <div class="row detail"><span class=count>{count}</span><span class=soft><bdi>{esc(endlabel(u))}</bdi></span></div></div>
 <div><progress aria-label="{T('مصرف دوره','Period usage')}" max={u['limit'] or 1} value={u['used']} {'' if g else 'hidden'}></progress><div class=row><span class=amount>{T('مصرف دوره','Period usage')}</span><small>{limit}</small></div><p class=lifetime></p></div>
 <div class=connPanel id="conn-{n}">{r[n][5]}</div><div class=tools><button class=edit data-open="edit-{n}">{T('ویرایش','Edit')}</button><button type=button data-stable="{esc(portal.stable(n))}">{T('کپی لینک ثابت','Copy stable link')}</button><button type=button data-more aria-expanded=false aria-controls="conn-{n}">{T('جزئیات اتصال','Connection details')}</button>'''
-  if state=='فعال':h+=btn('get',T('دانلود فایل','Download file'),n)
+  if state=='فعال':h+=f'<button class=get type=button data-open="download-{n}">{T("دانلود فایل","Download file")}</button>'
   h+=f'<button data-logs="{n}">{T("سوابق","History")}</button>'+btn('off' if u['on'] else 'on',T('تعلیق','Suspend') if u['on'] else T('فعال‌سازی','Activate'),n)+'</div>'
+  if state=='فعال':h+=mod('download-'+n,T('دانلود فایل · ','Download file · ')+n,download(n,u))
   h+=f'<details class=extra><summary>{T("عیب‌یابی، مسیر، گواهی و حذف","Troubleshooting, routing and account removal")}</summary><div class=tools>'+btn('diagnose',T('عیب‌یابی اتصال','Diagnose connection'),n)+form('direct',n)+(f'<input name=enable type=hidden value=no><button>{T("غیرفعال کردن مسیر مستقیم · فایل جدید لازم است","Disable direct routing · new file required")}</button>' if direct(n) else f'<input name=enable type=hidden value=yes><button>{T("فعال کردن مسیر مستقیم · فایل جدید لازم است","Enable direct routing · new file required")}</button>')+f'</form><button data-open="cert-{n}">{T("تعویض گواهی","Replace certificate")}</button><button class=erase data-open="delete-{n}">{T("حذف کاربر","Delete user")}</button></div></details>'
   h+=mod('cert-'+n,T('صدور مجدد · ','Reissue certificate · ')+n,form('reissue',n)+f'<p>{T("ابتدا اشتراک معلق می‌شود. تنها پس از تأیید قطع همهٔ نشست‌ها، فایل قبلی باطل و فایل تازه صادر می‌شود. اگر قطع تأیید نشود، اشتراک معلق می‌ماند.","The subscription is suspended first. We revoke the old file and issue a new one only after all sessions have been disconnected. If disconnection cannot be confirmed, the subscription stays suspended.")}</p><label>{T("نام کاربر را برای تأیید وارد کن","Enter the username to confirm")}<input name=confirm required pattern="{n}"></label><button class=danger>{T("ابطال و صدور مجدد","Revoke and reissue")}</button></form>')
   h+=mod('delete-'+n,T('حذف دائمی · ','Delete permanently · ')+n,form('delete',n)+f'<p>{T("دسترسی، رمز و فایل‌های اتصال حذف می‌شوند. گزارش‌ها می‌مانند و این نام دوباره قابل استفاده نیست. برای توقف موقت، تعلیق را انتخاب کن.","Access, the password and connection files will be removed. Logs will remain, and the username cannot be reused. To pause access instead, choose Suspend.")}</p><label>{T("برای تأیید، ","To confirm, type ")}<bdi>'+n+f'</bdi>{T(" را بنویس","")}<input required name=confirm spellcheck=false pattern="'+n+f'" autocomplete=off autocapitalize=none></label><div class=tools><button type=button class=close>{T("انصراف","Cancel")}</button><button class=danger>{T("حذف دائمی","Delete permanently")}</button></div></form>')
-  content=form('edit',n)+choose+fields(g,days,k)+num('extend',T('تمدید از پایان اعتبار (روز)','Extend from expiry (days)'),0,730,0,required=False)+calendar+f'<p class=soft>{T("برای حذف انقضا، طول دوره را خالی یا صفر بگذار و تاریخ و تمدید انتخاب نکن. برای محدود کردن اشتراک نامحدود، تعداد روز از امروز محاسبه می‌شود. در اشتراک مدت‌دار، تغییر عدد مثبت دوره فقط برای ریست تاریخ است.","To remove the expiry date, leave duration blank or enter 0, without a date or extension. For an unlimited subscription, a new duration starts today. For a fixed term, a new positive duration takes effect only when you reset the start date.")}</p><button class=primary>{T("ذخیره تغییرات","Save changes")}</button></form>'
+  content=form('edit',n)+choose+fields(g,days,k)+portal.protocol_select(u,default=True)+num('extend',T('تمدید از پایان اعتبار (روز)','Extend from expiry (days)'),0,730,0,required=False)+calendar+f'<p class=soft>{T("برای حذف انقضا، طول دوره را خالی یا صفر بگذار و تاریخ و تمدید انتخاب نکن. برای محدود کردن اشتراک نامحدود، تعداد روز از امروز محاسبه می‌شود. در اشتراک مدت‌دار، تغییر عدد مثبت دوره فقط برای ریست تاریخ است.","To remove the expiry date, leave duration blank or enter 0, without a date or extension. For an unlimited subscription, a new duration starts today. For a fixed term, a new positive duration takes effect only when you reset the start date.")}</p><button class=primary>{T("ذخیره تغییرات","Save changes")}</button></form>'
   content+=f'<div class=detail>{T("دورهٔ فعلی · ","Current term · ")}{duration(days)}</div><div class=tools>'+btn('reset',T('ریست حجم','Reset usage'),n)+btn('redate',T('ریست تاریخ','Reset start date'),n)+f'</div><details><summary>{T("تغییر رمز اشتراک","Change subscription password")}</summary>'+form('password',n)+pw+f'<button>{T("ثبت رمز","Save password")}</button></form></details>'
   h+=mod('edit-'+n,T('ویرایش · ','Edit · ')+n,content)+'</article>'
- h+=f'</div><p id=empty hidden>{T("کاربری با این نام پیدا نشد.","No matching users.")}</p></section>'+mod('new',T('ساخت پروفایل','Create profile'),'<form method=post><input type=hidden name=op value=add><input type=hidden name=csrf value="'+csrf+f'"><label>{T("نام کاربر (انگلیسی)","Username (Latin letters)")}<input name=n required pattern="[A-Za-z][A-Za-z0-9_\\-]{{1,30}}" autocomplete=off autocapitalize=none spellcheck=false></label>'+pw+f'<p class=soft>{T("۱۴ تا ۶۴ نویسهٔ انگلیسی","14–64 ASCII characters")}</p>'+choose+fields(0,0,0)+startopt+calendar+f'<button class=primary>{T("ایجاد اشتراک","Create subscription")}</button></form>')
- h+=mod('quick',T('ساخت سریع کاربر','Quick add'),form('quick')+f'<p>{T("نام کاربری و رمز امن به‌صورت خودکار ساخته می‌شوند.","A username and secure password will be generated automatically.")}</p>'+choose+fields(0,0,0)+startopt+calendar+f'<p role=alert class=bad></p><button class=primary type=submit>{T("ساخت و نمایش مشخصات","Create and show credentials")}</button></form><div id=receipt hidden><p>{T("این رمز فقط همین‌جا نمایش داده می‌شود. قبل از بستن، آن را در جای امن کپی کن.","This password appears only once. Copy it somewhere safe before closing.")}</p><textarea readonly dir=auto rows=4 aria-label="{T("مشخصات","Credentials")}"></textarea><div class=tools><button type=button class=primary id=copyQuick>{T("کپی مشخصات","Copy credentials")}</button><button type=button id=copyName>{T("کپی نام کاربری","Copy username")}</button><button type=button id=copyPass>{T("کپی رمز","Copy password")}</button><button type=button id=sendInfo>{T("اشتراک‌گذاری","Share")}</button></div><p role=status></p>'+btn('get',T('دانلود فایل اتصال','Download connection file'))+'</div>')
+ h+=f'</div><p id=empty hidden>{T("کاربری با این نام پیدا نشد.","No matching users.")}</p></section>'+mod('new',T('ساخت پروفایل','Create profile'),'<form method=post><input type=hidden name=op value=add><input type=hidden name=csrf value="'+csrf+f'"><label>{T("نام کاربر (انگلیسی)","Username (Latin letters)")}<input name=n required pattern="[A-Za-z][A-Za-z0-9_\\-]{{1,30}}" autocomplete=off autocapitalize=none spellcheck=false></label>'+pw+f'<p class=soft>{T("۱۴ تا ۶۴ نویسهٔ انگلیسی","14–64 ASCII characters")}</p>'+choose+fields(0,0,0)+portal.protocol_select({},default=True)+startopt+calendar+f'<button class=primary>{T("ایجاد اشتراک","Create subscription")}</button></form>')
+ h+=mod('quick',T('ساخت سریع کاربر','Quick add'),form('quick')+f'<p>{T("نام کاربری و رمز امن به‌صورت خودکار ساخته می‌شوند.","A username and secure password will be generated automatically.")}</p>'+choose+fields(0,0,0)+portal.protocol_select({},default=True)+startopt+calendar+f'<p role=alert class=bad></p><button class=primary type=submit>{T("ساخت و نمایش مشخصات","Create and show credentials")}</button></form><div id=receipt hidden><p>{T("این رمز فقط همین‌جا نمایش داده می‌شود. قبل از بستن، آن را در جای امن کپی کن.","This password appears only once. Copy it somewhere safe before closing.")}</p><textarea readonly dir=auto rows=4 aria-label="{T("مشخصات","Credentials")}"></textarea><div class=tools><button type=button class=primary id=copyQuick>{T("کپی مشخصات","Copy credentials")}</button><button type=button id=copyName>{T("کپی نام کاربری","Copy username")}</button><button type=button id=copyPass>{T("کپی رمز","Copy password")}</button><button type=button id=sendInfo>{T("اشتراک‌گذاری","Share")}</button></div><p role=status></p>'+download()+'</div>')
  h+=f'<section id=logs hidden><div class=row><div><h2>{T("گزارش فعالیت","Activity log")}</h2><small>{T("هر صفحه ۱۵۰ رویداد · به وقت تهران · نگهداری تا ۳۰ روز یا ۱۰٬۰۰۰ رویداد","150 events per page · Tehran time · Retained for up to 30 days or 10,000 events")}</small></div><button id=logReload>{T("به‌روزرسانی","Refresh")}</button></div><div class=box><div id=logDates><label>{T("از تاریخ شمسی","From (Jalali)")}<input id=fromDate placeholder="{T("۱۴۰۵/۰۱/۰۱","1405/01/01")}"></label><label>{T("تا تاریخ شمسی","To (Jalali)")}<input id=toDate placeholder="{T("۱۴۰۵/۱۲/۲۹","1405/12/29")}"></label></div><div id=logFilters><input type=search aria-label="{T("جست‌وجوی گزارش‌ها","Search activity log")}" id=logSearch placeholder="{T("نام، آی‌پی یا رویداد…","Name, IP or event…")}"><select id=logUser aria-label="{T("انتخاب کاربر","Select a user")}"><option value="">{T("همهٔ کاربران","All users")}</option>'+''.join(f'<option value="{esc(n)}">{esc(n)}</option>' for n in sorted(users))+f'</select><select id=kind aria-label="{T("نوع رویداد","Event type")}"><option value="">{T("همهٔ رویدادها","All events")}</option></select><button id=logClear>{T("پاک کردن فیلتر","Clear filters")}</button></div><div class=row><small id=logResult role=status></small><small id=logStatus role=status></small></div><div id=logPager><button id=later>{T("جدیدتر","Newer")}</button><small id=pageInfo></small><button id=earlier>{T("قدیمی‌تر","Older")}</button></div><div id=logRows></div></div></section>'
 
  h+=f'''<section hidden id=monitor><div class=nh><h2>{T("وضعیت شبکه","Network status")}</h2><button type=button id=refresh><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>{T("تازه‌سازی","Refresh")}</button></div><div id=netError role=status class="maybe"></div><div id=health>'''+r['_meta']['network']+'</div></section>'
@@ -404,8 +407,8 @@ dialog{width:min(500px,94%);max-height:90vh;max-height:90dvh;overflow:auto;color
   if owner(me):h+=form('delplan')+f'<input name=title type=hidden value="{esc(name)}"><button class=off>{T("حذف پلن","Delete plan")}</button></form>'
   h+='</div>'
  if owner(me):h+=f'</div><div class=box><h2>{T("افزودن یا ویرایش پلن","Add or edit a plan")}</h2>'+form('plan')+choose+f'<label>{T("نام پلن","Plan name")}<input name=title dir=auto maxlength=32 required></label>'+fields(0,0,0)+f'<button class=primary>{T("ذخیره پلن","Save plan")}</button></form>'
- h+=f'</div></div><div class=box><h2>{T("ساخت گروهی","Create in bulk")}</h2>'+form('bulkcreate')+num('count',T('تعداد حساب','Number of accounts'),2,253)+choose+fields(0,0,0)+startopt+f'<button>{T("ساخت و نمایش مشخصات","Create and show credentials")}</button><p role=status></p></form><textarea id=batchResult aria-label="{T("مشخصات","Credentials")}" hidden readonly rows=7></textarea><small>{T("رمزها فقط همین‌جا نمایش داده می‌شوند. قبل از خروج آن‌ها را بردار.","Passwords appear only here. Copy them before leaving.")}</small></div></section>'
- h+=f'<section hidden id=connections class=box><div class=row><h2>{T("نشست‌های آنلاین","Active sessions")}</h2><button id=renewLive>{T("تازه‌سازی","Refresh")}</button></div><p>{T("قطع نشست، دسترسی اشتراک را لغو نمی‌کند. آی‌پی ورودی از HTTPS است؛ حجم ارسال و دریافت مربوط به همین نشست است.","Disconnecting a session does not revoke access. The incoming IP is from HTTPS. Upload and download totals cover this session only.")}</p><p class=sessionAge></p><p id=kickStatus role=status></p><div id=liveRows></div></section>'
+ h+=f'</div></div><div class=box><h2>{T("ساخت گروهی","Create in bulk")}</h2>'+form('bulkcreate')+num('count',T('تعداد حساب','Number of accounts'),2,253)+choose+fields(0,0,0)+portal.protocol_select({},default=True)+startopt+f'<button>{T("ساخت و نمایش مشخصات","Create and show credentials")}</button><p role=status></p></form><textarea id=batchResult aria-label="{T("مشخصات","Credentials")}" hidden readonly rows=7></textarea><small>{T("رمزها فقط همین‌جا نمایش داده می‌شوند. قبل از خروج آن‌ها را بردار.","Passwords appear only here. Copy them before leaving.")}</small></div></section>'
+ h+=f'<section hidden id=connections class=box><div class=row><h2>{T("نشست‌های آنلاین","Active sessions")}</h2><button id=renewLive>{T("تازه‌سازی","Refresh")}</button></div><p>{T("قطع نشست، دسترسی اشتراک را لغو نمی‌کند. آی‌پی ورودی را OpenVPN هنگام اتصال ثبت می‌کند؛ حجم ارسال و دریافت مربوط به همین نشست است.","Disconnecting a session does not revoke access. OpenVPN records the incoming IP at connection time. Upload and download totals cover this session only.")}</p><p class=sessionAge></p><p id=kickStatus role=status></p><div id=liveRows></div></section>'
  if owner(me):
   nets=paths();updated=jal(P('direct.push').stat().st_mtime) if P('direct.push').exists() else '—'
   h+=f'<section hidden id=routing><div class=pair><div class=box><h2>{T("مسیرهای مستقیم · ","Direct routes · ")}{len(nets)}</h2><p>{T("آخرین تغییر: ","Last changed: ")}{updated}{T(" تهران. تغییر از اتصال بعدی اعمال می‌شود. مقصد مستقیم آی‌پی واقعی را می‌بیند."," Tehran time. Changes apply on the next connection. Direct destinations see the real IP address.")}</p>'+form('routedel')+f'<label>{T("محدوده‌های فعلی","Current ranges")}<select name=cidr size=7 required dir=ltr>'+''.join(f'<option>{nw}</option>' for nw in nets)+f'</select></label><button class=off>{T("حذف مسیر انتخابی","Remove selected route")}</button></form></div><div class=box><h2>{T("بررسی مسیر","Check routing")}</h2>'+form('routecheck')+f'<label>{T("آی‌پی مقصد","Destination IP")}<input name=cidr required placeholder="IPv4"></label><button>{T("بررسی سیاست پیش‌فرض","Check default policy")}</button><p role=status></p></form><p>{T("نتیجه بر اساس فهرست سرور است، نه تست مسیر روی گوشی.","This checks the server list, not the actual route on a device.")}</p>'+form('routeadd')+f'<label>{T("محدودهٔ جدید","New range")}<input name=cidr required placeholder="IPv4/CIDR"></label><p>{T("افزودن مسیر زیاد می‌تواند مانع اتصال شود.","Too many routes can prevent connections.")}</p><button>{T("افزودن مسیر","Add route")}</button></form></div></div></section>'
@@ -416,9 +419,9 @@ dialog{width:min(500px,94%);max-height:90vh;max-height:90dvh;overflow:auto;color
  h+=mod('results',T('بررسی اتصال','Connection diagnostics'),'<pre id=diagnosis></pre>')
  if owner(me):
   addr=P('endpoint').read_text().strip();host,port=addr.split();seen=hashlib.sha256(addr.encode()).hexdigest();prior=P('endpoint.previous.txt');secret=f'<label>{T("رمز فعلی مالک","Current owner password")}<input name=old type=password autocomplete=current-password required></label><input type=hidden name=seen value="'+seen+'">'
-  h+=f'<section id=endpoint hidden><div class=pair><div class=box><h2>{T("آدرس اتصال پروفایل‌ها","Profile endpoint")}</h2><p>{T("مقصد فعلی (TCP)","Current destination (TCP)")}</p><code>'+esc(host)+':'+esc(port)+f'</code><p>{T("آخرین تغییر: ","Last changed: ")}'+jal(P('endpoint').stat().st_mtime)+f'{T(" تهران"," Tehran time")}</p><p>{T("این گزینه فقط مقصد داخل فایل‌های جدید را تغییر می‌دهد. آدرس داخلی HTTPS، سرویس ورودی و فایل نصب‌شده روی دستگاه‌ها تغییر نمی‌کنند.","Only the destination in newly generated files changes. This does not affect the internal HTTPS address, incoming service or files already installed on devices.")}</p><p>{T("ابتدا مطمئن شو مقصد جدید به سرویس ورودی وصل است. سپس از تب «پرتال کاربران» نشانی ورود را بفرست تا کاربران فایل تازه را دانلود و وارد کنند.","Make sure the new destination reaches the incoming service. Then share the sign-in address from User portal so users can download and import a new file.")}</p>'
+  h+=f'<section id=endpoint hidden><div class=pair><div class=box><h2>{T("آدرس اتصال پروفایل‌ها","Profile endpoint")}</h2><p>{T("مقصد مشترک TCP و UDP","Shared destination (TCP and UDP)")}</p><code>'+esc(host)+':'+esc(port)+f'</code><p>{T("آخرین تغییر: ","Last changed: ")}'+jal(P('endpoint').stat().st_mtime)+f'{T(" تهران"," Tehran time")}</p><p>{T("این گزینه فقط مقصد داخل فایل‌های جدید را تغییر می‌دهد. آدرس داخلی HTTPS، سرویس ورودی و فایل نصب‌شده روی دستگاه‌ها تغییر نمی‌کنند.","Only the destination in newly generated files changes. This does not affect the internal HTTPS address, incoming service or files already installed on devices.")}</p><p>{T("ابتدا مطمئن شو هر دو پروتکل روی همین پورت در مقصد جدید فعال‌اند. سپس از تب «پرتال کاربران» نشانی ورود را بفرست تا کاربران فایل تازه را دانلود و وارد کنند.","Make sure the new destination accepts both protocols on the same port. Then share the sign-in address from User portal so users can download and import a new file.")}</p>'
   if prior.exists():h+=form('undoendpoint')+f'<h3>{T("بازگشت به مقصد قبلی","Restore previous destination")}</h3><code>'+esc(prior.read_text())+'</code>'+secret+f'<button>{T("بازگردانی آدرس قبلی","Restore previous address")}</button></form>'
-  h+=f'</div><div class=box><h2>{T("تغییر مقصد","Change destination")}</h2>'+form('setendpoint')+f'<label>{T("آی‌پی عمومی IPv4 یا دامنه","Public IPv4 address or domain")}<input name=host dir=ltr autocapitalize=none spellcheck=false required maxlength=253 value="'+esc(host)+f'"></label><label>{T("پورت ورودی","Incoming port")}<input name=port type=number required min=1 max=65535 value="'+esc(port)+'"></label>'+secret+f'<button class=primary>{T("ذخیره برای پروفایل‌های جدید","Save for new profiles")}</button></form></div></div></section>'
+  h+=f'</div><div class=box><h2>{T("تغییر مقصد","Change destination")}</h2>'+form('setendpoint')+f'<label>{T("آی‌پی عمومی IPv4 یا دامنه","Public IPv4 address or domain")}<input name=host dir=ltr autocapitalize=none spellcheck=false required maxlength=253 value="'+esc(host)+f'"></label><label>{T("پورت مشترک TCP و UDP","Shared TCP and UDP port")}<input name=port type=number required min=1 max=65535 value="'+esc(port)+'"></label>'+secret+f'<button class=primary>{T("ذخیره برای پروفایل‌های جدید","Save for new profiles")}</button></form></div></div></section>'
  h+='<section hidden id=portal>'+portal.ui(globals(),csrf,me)+'</section></div></main>'
  # Only static copy goes into this JSON. User values stay in escaped HTML or API responses.
  ui={
@@ -570,7 +573,7 @@ const [today,months,lastDay]='''+months()+''',fa=n=>n.toLocaleString(ui.locale,{
 function bindCal(root){root.querySelectorAll('.cal').forEach(el=>{let pos=0,f=el.closest('form'),date=f.elements.until,ext=f.elements.extend,summary=el.querySelector('summary'),label=summary.textContent,grid=el.querySelector('.dates'),[prev,next]=el.querySelectorAll('.chooser button');function draw(){let [y,m,first,total]=months[pos];el.querySelector('strong').textContent=ui.months.split(' ')[m-1]+' '+fa(y);prev.disabled=!pos;next.disabled=pos===months.length-1;grid.replaceChildren();for(let i of [ui.sat,ui.sun,ui.mon,ui.tue,ui.wed,ui.thu,ui.fri,...Array(first).fill('')]){let s=document.createElement('span');s.textContent=i;grid.append(s)}for(let i=1;i<=total;i++){let day=y+'/'+pad(m)+'/'+pad(i),b=document.createElement('button');b.type='button';b.textContent=fa(i);b.disabled=day<today||day>lastDay;b.setAttribute('aria-label',day);b.setAttribute('aria-pressed',day===date.value);if(day===today)b.classList.add('today');if(day===date.value)b.classList.add('primary');b.onclick=()=>{date.value=day;summary.textContent=ui.until+day;if(ext){ext.value=0;ext.disabled=true}draw();grid.querySelector('[aria-pressed=true]')?.focus({preventScroll:true})};grid.append(b)}}prev.onclick=()=>{pos--;draw()};next.onclick=()=>{pos++;draw()};el.querySelector('.unset').onclick=()=>{date.value='';summary.textContent=label;if(ext)ext.disabled=false;draw()};el.ontoggle=()=>{if(el.open){draw();el.scrollIntoView({block:'nearest'})}}});}bindCal(document);
 
 const quick=$('#quick'),qform=quick.querySelector('form'),receipt=$('#receipt'),out=receipt.querySelector('textarea'),send=qform.querySelector('[type=submit]');
-qform.onsubmit=async e=>{e.preventDefault();if(send.disabled)return;send.disabled=true;let err=qform.querySelector('[role=alert]');err.textContent=ui.creating;try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-Panel':'inline'},body:new URLSearchParams(new FormData(qform))});if(!r.ok){err.textContent=(await r.json()).error;return}if(!r.headers.get('content-type').includes('application/json'))throw Error();let x=await r.json();out.value=[ui.name+x.n,ui.password+x.pw,ui.expiry+x.end].join('\\n');receipt.querySelector('[name=n]').value=x.n;qform.hidden=true;receipt.hidden=false;$('#copyQuick').focus()}catch{err.textContent=ui.createError}finally{send.disabled=false}};
+qform.onsubmit=async e=>{e.preventDefault();if(send.disabled)return;send.disabled=true;let err=qform.querySelector('[role=alert]');err.textContent=ui.creating;try{let r=await fetch(location.pathname,{method:'POST',headers:{'X-Panel':'inline'},body:new URLSearchParams(new FormData(qform))});if(!r.ok){err.textContent=(await r.json()).error;return}if(!r.headers.get('content-type').includes('application/json'))throw Error();let x=await r.json();out.value=[ui.name+x.n,ui.password+x.pw,ui.expiry+x.end].join('\\n');receipt.querySelector('[name=n]').value=x.n;receipt.querySelector('[name=proto]').value=x.proto;qform.hidden=true;receipt.hidden=false;$('#copyQuick').focus()}catch{err.textContent=ui.createError}finally{send.disabled=false}};
 $('#copyQuick').onclick=async()=>{let s=receipt.querySelector('[role=status]');try{await navigator.clipboard.writeText(out.value);s.textContent=ui.copiedAll}catch{out.focus();out.select();s.textContent=ui.copyHint}};
 quick.oncancel=e=>{if(send.disabled)e.preventDefault()};quick.querySelector('.close').onclick=()=>{if(!send.disabled)quick.close()};quick.onclose=()=>{if(!receipt.hidden){out.value='';receipt.hidden=true;location.reload()}};window.addEventListener('pagehide',()=>{out.value=''});
 for(const [key,i] of [['copyName',0],['copyPass',1]])$('#'+key).onclick=async()=>{try{await navigator.clipboard.writeText(out.value.split(String.fromCharCode(10))[i].split(': ')[1]);receipt.querySelector('[role=status]').textContent=ui.copied}catch{out.select()}};$('#sendInfo').onclick=async()=>{if(!navigator.share)return $('#copyQuick').click();try{await navigator.share({text:out.value})}catch{}};
@@ -655,7 +658,7 @@ let r=await request2(data);if(!r)return;if(op==='diagnose'){$('#diagnosis').text
 document.addEventListener('submit',act);
 const safe=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function drawSummary(m){$('#todayBytes').textContent=bytes(m.today);$('#monthBytes').textContent=bytes(m.month);$('#speed').textContent=m.online===null?ui.unknown:'↑ '+bytes(m.up)+ui.perSecond+' · ↓ '+bytes(m.down)+ui.perSecond;$('#netSummary').textContent=ui.sessions+(m.online===null?'—':fa(m.online.length));$('#since').textContent=ui.since+m.since+ui.tehran;const max=Math.max(1,...m.series.map(x=>x[1]||0));$('#bars').innerHTML=m.series.map(([h,v])=>`<i class="${v===null?'gap':''}" title="${fmt(h)}${ui.clock}${v===null?ui.gap:bytes(v)}" style="height:${100*(v||0)/max}%"></i>`).join('');$('#attention').classList.toggle('alert',!!(m.expiring.length||m.low.length));$('#attention').textContent=ui.expiring+(m.expiring.join(ui.separator)||'—')+ui.high+(m.low.join(ui.separator)||'—');
-if(m.online===null||(!$('#connections').hidden&&!busyUI)){const kickform=(n,id,op,t)=>`<form method=post><input type=hidden name=op value="${op}"><input type=hidden name=n value="${safe(n)}"><input type=hidden name=csrf value="${csrf2}"><input type=hidden name=which value="${safe(id)}"><button class=off>${t}</button></form>`;$('#liveRows').innerHTML=!m.online?ui.noReport:!m.online.length?ui.noSessions:m.online.map(([n,id,ip,peer,at,tx,rx,age])=>`<article><h3>${safe(n)}</h3><p>${ui.incoming}<bdi>${safe(peer)}</bdi>${ui.internal}<bdi>${safe(ip)}</bdi><br>${ui.from}${safe(at)} · ${fmt(Math.floor(age/60))}${ui.minutes}${bytes(tx)}${ui.received}${bytes(rx)}</p><div class=tools>${kickform(n,id,'kick',ui.disconnect)+kickform(n,'','kickall',ui.disconnectAll)}</div></article>`).join('')}}
+if(m.online===null||(!$('#connections').hidden&&!busyUI)){const kickform=(n,id,op,t)=>`<form method=post><input type=hidden name=op value="${op}"><input type=hidden name=n value="${safe(n)}"><input type=hidden name=csrf value="${csrf2}"><input type=hidden name=which value="${safe(id)}"><button class=off>${t}</button></form>`;$('#liveRows').innerHTML=!m.online?ui.noReport:!m.online.length?ui.noSessions:m.online.map(([n,id,ip,peer,at,tx,rx,age,proto])=>`<article><h3>${safe(n)} · <bdi>${safe(proto)}</bdi></h3><p>${ui.incoming}<bdi>${safe(peer)}</bdi>${ui.internal}<bdi>${safe(ip)}</bdi><br>${ui.from}${safe(at)} · ${fmt(Math.floor(age/60))}${ui.minutes}${bytes(tx)}${ui.received}${bytes(rx)}</p><div class=tools>${kickform(n,id,'kick',ui.disconnect)+kickform(n,'','kickall',ui.disconnectAll)}</div></article>`).join('')}}
 $('#renewLive').onclick=()=>load();$('[data-tab=connections]').addEventListener('click',()=>load());
 async function syncCards(m){const grid=$('#users .grid');if(grid.dataset.rev===m.rev||busyUI||$('dialog[open]'))return;let res=await fetch(location.pathname);if(!res.ok)return;let temp=new DOMParser().parseFromString(await res.text(),'text/html'),g=temp.querySelector('#users .grid');if(!g||$('dialog[open]')||busyUI)return;let delivered=$('#portalReceipt');if(!delivered||delivered.hidden){let list=$('#portal select[name=n]'),fresh=temp.querySelector('#portal select[name=n]');if(list&&fresh){let val=list.value;list.innerHTML=fresh.innerHTML;if([...list.options].some(o=>o.value===val))list.value=val}}let chosen=new Set(pick()),expanded=new Set(cards.filter(x=>x.classList.contains('expanded')).map(x=>x.dataset.user));grid.replaceWith(g);cards=all('[data-user]');for(let c of cards){c.querySelector('.pick').checked=chosen.has(c.dataset.user);expandCard(c,expanded.has(c.dataset.user))}let oldUser=lu.value;lu.innerHTML=temp.querySelector('#logUser').innerHTML;lu.value=oldUser;wireCards();bindCal(g);counts2();apply()}
 
@@ -682,8 +685,10 @@ from http.cookies import SimpleCookie
 import sys,csv
 sys.path.insert(0,'/opt/orvix/app')
 import orvix_lang as i18n
+import vpn_sessions as vs
 from orvix_lang import en, T, switcher, display_plan
 import access as ac,shield,portal,dnschoices as dc
+from transport import form_data,protocol,validate_protocol
 SESSION_TTL=7*24*60*60
 sample={};rates={};origin='https://'+P('authority').read_text().strip()
 labels={'edit':'ویرایش','renew':'تمدید گواهی؛ دانلود دوباره لازم است','reset':'ریست مصرف','archive':'انتقال مصرف به سابقه','redate':'شروع دوباره دوره','full':'رد اتصال اضافه','ads':'تغییر فیلتر','route':'تغییر مسیر پنل','login':'ورود مدیر','logout':'خروج مدیر','loginfail':'ورود ناموفق مدیر','connect':'اتصال','disconnect':'قطع اتصال','denied':'رد اعتبار اشتراک','verified':'احراز هویت اشتراک','off':'تعلیق','on':'فعال‌سازی','get':'دریافت پروفایل','add':'ایجاد اشتراک','password':'تغییر رمز اشتراک','adminpw':'تغییر رمز مدیر'}
@@ -715,7 +720,7 @@ def endlabel(u):
  return jal(u['end'])
 def audit2(me,op,n,detail=''):
  ac.audit(n,op,peer='مدیر: '+me+(' · '+detail if detail else ''))
-def rev():return hashlib.sha256(json.dumps([(n,u['on'],u['limit'],ac.cap(u),u['end'],u.get('days'),bool(u.get('waiting')),u['used']>=u['limit'] if u['limit'] else False) for n,u in users.items()]).encode()).hexdigest()[:16]
+def rev():return hashlib.sha256(json.dumps([(n,u['on'],u['limit'],ac.cap(u),u['end'],u.get('days'),protocol(u),bool(u.get('waiting')),u['used']>=u['limit'] if u['limit'] else False) for n,u in users.items()]).encode()).hexdigest()[:16]
 def paths():
  return [ipaddress.IPv4Network((r.split()[2],r.split()[3])) for r in ac.routes('').splitlines()]
 def direct(n):return not P('auth',n+'.no-direct').exists()
@@ -726,11 +731,11 @@ def diag(n):
  u=checkuser(n);v=ac.cap(u);r=online();busy=ac.db.execute('select count(*) from leases where n=?',(n,)).fetchone()[0]
  valid=not sp.run(['openssl','verify','-purpose','sslclient','-CAfile','ca.pem','users/'+n+'.pem'],capture_output=True,timeout=4).returncode
  out=[(T('وضعیت اشتراک','Subscription enabled'),u['on']),(T('اعتبار زمانی','Not expired'),u['end']>time.time()),(T('حجم باقی‌مانده','Data available'),not u['limit'] or u['used']<u['limit']),(T('ظرفیت اتصال جدید','Connection slot available'),not v or busy<v),(T('گواهی معتبر','Valid certificate'),valid),(T('فایل مجوز و رمز','Access file and password'),P('ccd',n).exists() and ac.credential(n).exists()),(T('گزارش زندهٔ نشست‌ها','Live session report'),r is not None)]
- out.append((T('رابط شبکه','Network interface'),P('/sys/class/net/tunorvix').is_dir()))
+ for proto,dev in VPN_INTERFACES.items():out.append((T('رابط شبکه','Network interface')+' '+proto,P('/sys/class/net',dev).is_dir()))
  lines=[('✓ ' if ok else '⚠ ')+name for name,ok in out];lines.append(T('اتصال‌های رزروشده: ','Reserved connections: ')+str(busy)+T(' | سقف: ',' | Limit: ')+str(v or T('نامحدود','Unlimited')));lines.append(T('آخرین رویدادها:','Recent events:'))
  for t,op in ac.db.execute('select t,op from events where n=? order by id desc limit 5',(n,)):lines.append(jal(t)+' · '+i18n.event_name(op,labels))
  return chr(10).join(lines)
-def mgcommand(command,deadline=None):
+def mgcommand(proto,command,deadline=None):
  if deadline is None:deadline=time.monotonic()+3
  status=command=='status 2'
  with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
@@ -738,7 +743,7 @@ def mgcommand(command,deadline=None):
    left=deadline-time.monotonic()
    if left<=0:raise TimeoutError()
    sock.settimeout(left)
-  budget();sock.connect('/run/orvix-management/openvpn.sock')
+  budget();sock.connect(vs.SOCKETS[proto])
   with sock.makefile('rb') as f:
    budget();f.readline(4096);budget();sock.sendall((command+'\n').encode());rows=[];header=False
    for _ in range(2048):
@@ -753,35 +758,14 @@ def mgcommand(command,deadline=None):
      row=next(csv.reader([line],strict=True))
      if len(row)<=10 or not row[10].isdigit() or not row[8].isdigit():break
      rows.append(row)
- raise PanelError(T('پاسخ مدیریت اتصال کامل نبود.','The VPN management response was incomplete.'))
+ raise OSError('Incomplete VPN management response')
 
-# A successful client-kill only acknowledges the command. Never kill a
-# replacement session during verification; one deadline covers the whole batch.
 def disconnect_sessions(n,which='',*,drain=False):
  global session_barrier
- deadline=time.monotonic()+2.5
- result=dict(disconnect='failed',matched=0,sent=0,access='unchanged')
- def current():
-  return {r[10]+':'+r[8]:r for r in mgcommand('status 2',deadline) if r[1]==n}
- try:
-  targets={key:r for key,r in current().items() if not which or which==key}
-  result['matched']=len(targets)
-  ports={int(r[2].rsplit(':',1)[1]) for r in targets.values()}
-  for row in targets.values():
-   mgcommand('client-kill '+str(int(row[10])),deadline)
-   result['sent']+=1
-  result['disconnect']='pending'
-  while True:
-   live=current()
-   leases={p for p, in ac.db.execute('select port from leases where n=?',(n,))}
-   remaining=(live or leases) if drain else (targets.keys() & live.keys() or ports & leases)
-   if not remaining:
-    result['disconnect']='confirmed';break
-   if time.monotonic()+.1>=deadline:break
-   time.sleep(.1)
- except (PanelError,OSError,ValueError,IndexError,csv.Error):pass
- finally:
-  if result['matched'] or drain:session_barrier=time.time()
+ def leased_ips():
+  return {ip for ip, in ac.db.execute('select ip from leases where n=?',(n,))}
+ result=vs.disconnect(n,which,drain,mgcommand,leased_ips)
+ if result['matched'] or drain:session_barrier=time.time()
  return result
 
 def kick(n,which):
@@ -821,11 +805,11 @@ def stats2(rows):
   peers=dict(ac.db.execute('select ip,peer from leases where n=?',(name,)))
   for r in ls:
    if len(r)>10:
-    rid=(name,r[10],r[8]);seen.add(rid);before=previous_bytes.get(rid)
+    rid=(name,vs.identity(r));seen.add(rid);before=previous_bytes.get(rid)
     if before:
      elapsed=max(.01,stamp2-before[0]);up+=max(0,int(r[5])-before[1])/elapsed;down+=max(0,int(r[6])-before[2])/elapsed
     if not before or stamp2-before[0]>=2:previous_bytes[rid]=(stamp2,int(r[5]),int(r[6]))
-   if len(r)>10:active.append([name,r[10]+':'+r[8],r[3],peers.get(r[3]) or T('نامشخص','Unknown'),jal(int(r[8])),int(r[5]),int(r[6]),max(0,now-int(r[8]))])
+   if len(r)>10:active.append([name,vs.identity(r),r[3],peers.get(r[3]) or T('نامشخص','Unknown'),jal(int(r[8])),int(r[5]),int(r[6]),max(0,now-int(r[8])),r[-1].upper()])
  for stale in set(previous_bytes)-seen:previous_bytes.pop(stale,None)
  return dict(up=up,down=down,today=total(today),month=total(start),series=[[(k%24),data.get(k)] for k in range(h-23,h+1)],since=jal(min(data)*3600-12600) if data else T('در حال شروع','Starting'),online=active if rows is not None else None,rate=sum(rates.get(n,0) for n in users),expiring=[n for n,u in users.items() if not u.get('waiting') and u['on'] and 0<u['end']-now<=259200],low=[n for n,u in users.items() if u['on'] and u['limit'] and .8<=u['used']/u['limit']<1],rev=rev())
 def exportfile(self,selected):
@@ -1041,34 +1025,9 @@ def api2(self,d,me,sid):
 def sessiontag(k):return hashlib.sha256(k.encode()).hexdigest()[:20]
 
 def stamp(t):return datetime.fromtimestamp(t,ZoneInfo('Asia/Tehran')).strftime('%Y-%m-%d %H:%M:%S') if t else T('هنوز ثبت نشده','Not recorded yet')
-SESSION_MAX_AGE=15
 session_barrier=0
 
-def session_sample():
- stamp=None;age=None
- def sample(state,rows=None):
-  return rows,dict(sessionState=state,sessionAge=age,sessionAt=stamp,sessionMaxAge=SESSION_MAX_AGE)
- try:
-  with P('logs/live.csv').open() as f:
-   before=os.fstat(f.fileno());lines=f.read().splitlines();after=os.fstat(f.fileno())
-  if before.st_mtime_ns!=after.st_mtime_ns or before.st_size!=after.st_size:return sample('invalid')
-  stamp=after.st_mtime;now=time.time();age=int(now-stamp)
-  if stamp>now or not lines or lines[-1]!='END':return sample('invalid')
-  out={};header=False;epoch=None
-  for row in csv.reader(lines,strict=True):
-   if not row:continue
-   if row[:2]==['HEADER','CLIENT_LIST']:header=True
-   if row[0]=='TIME':epoch=int(row[2])
-   if row[0]=='CLIENT_LIST':
-    if len(row)<=10 or not all(row[i].isdigit() for i in (5,6,8,10)):return sample('invalid')
-    out.setdefault(row[1],[]).append(row)
-  if not header or not epoch or epoch>now:return sample('invalid')
-  stamp=min(epoch,stamp);age=int(now-stamp)
-  if now-stamp>SESSION_MAX_AGE or after.st_mtime<=session_barrier:return sample('stale')
-  return sample('fresh',out)
- except OSError:return sample('missing')
- except (ValueError,IndexError,csv.Error):return sample('invalid')
-
+def session_sample():return vs.sample(session_barrier)
 def online():return session_sample()[0]
 pathfile=P('panel-path');prefix=pathfile.read_text().strip() if pathfile.exists() else '/admin'
 def sessionview(rs,peers,last,rate,used,known):
@@ -1082,7 +1041,7 @@ def sessionview(rs,peers,last,rate,used,known):
  h='<div class=connectionSummary>'+field(T('آخرین اتصال · تهران','Last connection · Tehran'),clock(last[0]) if last else T('ثبت نشده','Not recorded'))+field(T('مصرف دوره','Period usage'),compact(used))+field(T('سرعت مصرف','Transfer rate'),compact(rate)+T(' بر ثانیه','/s') if known else T('نامشخص','Unknown'))+'</div>'
  if not rs:return h+'<p>'+(T('اتصال فعالی وجود ندارد.','No active sessions.') if known else T('اطلاعات نشست در دسترس نیست.','Session data unavailable.'))+'</p>'
  for i,r in enumerate(rs,1):
-  h+=T('<div class=linkRow><div class=row><b class=linkTag>● نشست ','<div class=linkRow><div class=row><b class=linkTag>● Session ')+fa(i)+T('</b><small>شروع · <bdi>','</b><small>Started · <bdi>')+clock(r[8])+T('</bdi> تهران</small></div><div class=linkStats>','</bdi> Tehran</small></div><div class=linkStats>')+field(T('آی‌پی ورودی','Source IP'),peers.get(r[3]) or T('نامشخص','Unknown'))+field(T('آی‌پی داخلی','VPN IP'),r[3])+field(T('↓ دریافت کاربر','↓ Client download'),compact(int(r[6])))+field(T('↑ ارسال کاربر','↑ Client upload'),compact(int(r[5])))+'</div></div>'
+  h+=T('<div class=linkRow><div class=row><b class=linkTag>● نشست ','<div class=linkRow><div class=row><b class=linkTag>● Session ')+fa(i)+' · <bdi>'+r[-1].upper()+'</bdi>'+T('</b><small>شروع · <bdi>','</b><small>Started · <bdi>')+clock(r[8])+T('</bdi> تهران</small></div><div class=linkStats>','</bdi> Tehran</small></div><div class=linkStats>')+field(T('آی‌پی ورودی','Source IP'),peers.get(r[3]) or T('نامشخص','Unknown'))+field(T('آی‌پی داخلی','VPN IP'),r[3])+field(T('↓ دریافت کاربر','↓ Client download'),compact(int(r[6])))+field(T('↑ ارسال کاربر','↑ Client upload'),compact(int(r[5])))+'</div></div>'
  return h
 def netview(current,meta):
  esc=html.escape
@@ -1101,29 +1060,30 @@ def netview(current,meta):
  rx=d.get('rx_bytes') if fresh else None;tx=d.get('tx_bytes') if fresh else None
  total=(rx or 0)+(tx or 0);pct=100*(rx or 0)/total if total else 0
  state,cls=(T('برقرار','Connected'),'yes') if d['rx_bytes'] is not None else (T('قطع','Down'),'no')
- h='<div class=nc><div class=nh style="margin:0">'+title(T('رابط OpenVPN','OpenVPN interface'),'M3 12h4l3-8 4 16 3-8h4')+badge(state,cls)+'</div>'
+ h='<div class=nc><div class=nh style="margin:0">'+title(T('رابط‌های OpenVPN','OpenVPN interfaces'),'M3 12h4l3-8 4 16 3-8h4')+badge(state,cls)+'</div>'
  h+='<p class=sessionAge></p><div class=metrics>'+''.join(f'<div><small>{t}</small><b>{num(v)}</b></div>' for t,v in [(T('حساب‌ها','Accounts'),len(users)),(T('نشست VPN','VPN sessions'),active),(T('کاربر آنلاین','Online users'),online)])+'</div>'
  h+=T('<details id=netDetails><summary>آدرس شبکه</summary>','<details id=netDetails><summary>Network address</summary>')+row(T('ورودی VPN','VPN endpoint'),html.escape(P('endpoint').read_text().strip()))+'</details></div>'
  h+='<div class=ng><div class=nc>'+title(T('سلامت سرویس‌ها','Service health'),'M12 2l9 4v6c0 5-6 9-9 10-3-1-9-5-9-10V6zM8 12l3 3 5-6')
- for name,s in zip(['HTTPS','OpenVPN',T('پنل مدیریت','Admin panel')],sv):h+=row(name,badge(*{'active':(T('فعال','Active'),'yes'),'inactive':(T('متوقف','Stopped'),'no'),'failed':(T('خطا','Failed'),'no'),'activating':(T('در حال شروع','Starting'),'maybe')}.get(s,(T('نامشخص','Unknown'),'maybe'))))
+ for name,s in zip(['HTTPS','OpenVPN TCP','OpenVPN UDP',T('پنل مدیریت','Admin panel')],sv):h+=row(name,badge(*{'active':(T('فعال','Active'),'yes'),'inactive':(T('متوقف','Stopped'),'no'),'failed':(T('خطا','Failed'),'no'),'activating':(T('در حال شروع','Starting'),'maybe')}.get(s,(T('نامشخص','Unknown'),'maybe'))))
  try:mode=P('mode').read_text().strip()
  except (OSError,UnicodeError):mode=''
  h+=row(T('تمدید گواهی وب','HTTPS renewal'),i18n.renewal_policy(mode))
- h+='</div><div class=nc>'+title(T('ترافیک تونل','Tunnel traffic'),'M3 20h18M6 16v-5M12 16V4M18 16V8')+T('<small class=subline>مجموع از زمان ایجاد رابط OpenVPN</small>','<small class=subline>Total since the OpenVPN interface started</small>')
+ h+='</div><div class=nc>'+title(T('ترافیک تونل','Tunnel traffic'),'M3 20h18M6 16v-5M12 16V4M18 16V8')+T('<small class=subline>جمع TCP و UDP از زمان راه‌اندازی هر رابط</small>','<small class=subline>TCP and UDP totals since each interface started</small>')
  h+=f'<div class=meter aria-hidden=true><span class=rx style="width:{pct:.2f}%"></span><span class=tx style="width:{100-pct if total else 0:.2f}%"></span></div>'+row(T('<b class=rx>↓ دریافت</b>','<b class=rx>↓ Received</b>'),size(rx))+row(T('<b class=tx>↑ ارسال</b>','<b class=tx>↑ Sent</b>'),size(tx))+'</div></div>'
  h+='<div class=nc>'+title(T('مصرف اشتراک‌ها','Subscription usage'),'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M17 4q6 3 0 7M18 15q4 1 4 6')+row(T('مجموع مصرف حساب‌های فعلی','Total usage of current accounts'),size(sum(u['used']+u.get('history',0) for u in users.values())))+row(T('دانلود لحظه‌ای کاربران','Current user download'),size(meta['down'])+T(' بر ثانیه','/s') if current is not None else '—')+row(T('آپلود لحظه‌ای کاربران','Current user upload'),size(meta['up'])+T(' بر ثانیه','/s') if current is not None else '—')+'</div>'
  return h
+VPN_INTERFACES={'TCP':'tunorvix','UDP':'tunorvixudp'}
 def health():
  try:
-  sv=sp.run(['systemctl','is-active','orvix-https','orvix-vpn','orvix-panel'],timeout=2,capture_output=True,text=True).stdout.splitlines()
+  sv=sp.run(['systemctl','is-active','orvix-https','orvix-vpn','orvix-vpn-udp','orvix-panel'],timeout=2,capture_output=True,text=True).stdout.splitlines()
  except Exception:sv=[]
- d={'sv':sv if len(sv)==3 else ['unknown']*3}
+ d={'sv':sv if len(sv)==4 else ['unknown']*4}
  for k in ('rx_bytes','tx_bytes'):
-  try:d[k]=int(P('/sys/class/net/tunorvix/statistics',k).read_text())
+  try:d[k]=sum(int(P('/sys/class/net',dev,'statistics',k).read_text()) for dev in VPN_INTERFACES.values())
   except (OSError,ValueError):d[k]=None
  return d
 def dash(current):
- return ' · '.join(x+': '+y for x,y in zip(['HTTPS','OpenVPN','ORVIX'],health()['sv']))
+ return ' · '.join(x+': '+y for x,y in zip(['HTTPS','OpenVPN TCP','OpenVPN UDP','ORVIX'],health()['sv']))
 def report():
  current,freshness=session_sample();out={"_dashboard":dash(current)};now=time.monotonic()
  for n,u in users.items():
@@ -1136,9 +1096,9 @@ def report():
    count=str(len(rs)) if current is not None else 'نامشخص';a=[f'نشست فعال: {count} · آخرین اتصال: {stamp(last[0] if last else 0)}',f'مصرف دوره: {u["used"]:,} بایت · نرخ مصرف: {rates.get(n,0)/1000:,.2f} کیلوبایت بر ثانیه']
   peers=dict(ac.db.execute('select ip,peer from leases where n=?',(n,)))
   if en():
-   for r in rs:a.extend([f'VPN IP: {r[3]} · Source IP: {peers.get(r[3]) or "Unknown"}',f'Client upload: {r[5]} B · Download: {r[6]} B · Since {stamp(int(r[8]))}'])
+   for r in rs:a.extend([f'{r[-1].upper()} · VPN IP: {r[3]} · Source IP: {peers.get(r[3]) or "Unknown"}',f'Client upload: {r[5]} B · Download: {r[6]} B · Since {stamp(int(r[8]))}'])
   else:
-   for r in rs:a.extend([f'آی‌پی داخلی: {r[3]} · آی‌پی ورودی: {peers.get(r[3]) or "نامشخص"}',f'ارسال کاربر: {r[5]} بایت · دریافت: {r[6]} بایت · از {stamp(int(r[8]))}'])
+   for r in rs:a.extend([f'{r[-1].upper()} · آی‌پی داخلی: {r[3]} · آی‌پی ورودی: {peers.get(r[3]) or "نامشخص"}',f'ارسال کاربر: {r[5]} بایت · دریافت: {r[6]} بایت · از {stamp(int(r[8]))}'])
   out[n]=['\n'.join(a),u['used'],count,u.get('history',0)+u['used'],'تعلیق' if not u['on'] else 'منقضی' if u['end']<=time.time() else 'اتمام حجم' if u['limit'] and u['used']>=u['limit'] else 'فعال',sessionview(rs,peers,last,rates.get(n,0),u['used'],current is not None)]
  out['_meta']=dict(stats2(current),**freshness);out['_meta']['network']=netview(current,out['_meta']);return out
 def logview(n,params):
@@ -1286,7 +1246,7 @@ class H(BaseHTTPRequestHandler):
   try:
    size=int(self.headers['Content-Length']);
    if not 0<size<16384:return self.reply('',400)
-   d=dict(url.parse_qsl(self.rfile.read(size).decode()));n=d.get('n','');op=d['op'];sid,token=self.session();password=d.get('pw','')
+   d=form_data(self.rfile.read(size).decode());n=d.get('n','');op=d['op'];sid,token=self.session();password=d.get('pw','')
    self.path=self.path[len(prefix):] or '/'
    if self.path!='/':
     if portal.post(self,globals(),d):return
@@ -1315,7 +1275,7 @@ class H(BaseHTTPRequestHandler):
    if op=='logout':sessions.pop(sid);pending.pop(sid,None);ac.audit(me,op);return self.reply('',303,cookie='')
 
    tick()
-   if op=='get':body=profile(n);ac.audit(n,op);return self.reply(body,name=n)
+   if op=='get':body,name=portal.profile(globals(),n,d);ac.audit(n,op);return self.reply(body,name=name)
    if op=='delete':
     remove_user(n,d)
     result=dict(disconnect_sessions(n,drain=True),access='deleted')
@@ -1333,7 +1293,7 @@ class H(BaseHTTPRequestHandler):
      ac.audit(n,op);return self.reply(header+T('اعتبار تمدید شد. برای استفاده بعد از انقضای گواهی قبلی، فایل تازه را دانلود و وارد کنید. <a href="/">بازگشت</a>','Renewed. Download and import the new profile before the old certificate expires. <a href="/">Back</a>'))
    else:raise ValueError()
    notice[sid]=('shield' if op=='ads' else 'users',i18n.event_name(op,labels)+' · '+n)
-   ac.audit(n,op,peer='مدیر: '+me+(' · '+str({k:d[k] for k in ('gb','days','slots','until','extend','waiting') if d.get(k)}) if op in ('add','edit') else ''));self.reply('',303)
+   ac.audit(n,op,peer='مدیر: '+me+(' · '+str({k:d[k] for k in ('gb','days','slots','until','extend','waiting','proto') if d.get(k)}) if op in ('add','edit') else ''));self.reply('',303)
   except PanelError as err:self.reply(header+html.escape(str(err))+T(' <a href="/">بازگشت به پنل</a>',' <a href="/">Back to the panel</a>'),400)
   except (OSError,sp.SubprocessError):self.reply(header+T('عملیات کامل نشد. وضعیت حساب را بررسی کن. <a href="/">بازگشت</a>','Operation incomplete. Check the account status. <a href="/">Back</a>'),500)
   except OverflowError:self.reply(header+T('اول اتصال‌های اضافی این کاربر را قطع کنید، سپس سقف را کاهش دهید. <a href="/">بازگشت</a>','End excess connections before reducing the limit. <a href="/">Back</a>'),409)
@@ -1351,14 +1311,14 @@ def create_account(d,quick=False):
   waiting=d.get('waiting')=='on'
   if waiting and d.get('until'):raise PanelError(T('شروع از اولین اتصال و تاریخ ثابت هم‌زمان ممکن نیست.','Choose either first connection or a fixed expiry, not both.'))
   if n in users:raise PanelError(T('این نام کاربری قبلاً ثبت شده؛ نام دیگری وارد کن.','Username already taken. Choose another one.'))
-  add(n,float(d.get('gb') or 0),int(d.get('days') or 0),password,int(d.get('slots') or 0),deadline(d),waiting)
- return dict(n=n,pw=password if quick else '',end=endlabel(users[n]))
+  add(n,float(d.get('gb') or 0),int(d.get('days') or 0),password,int(d.get('slots') or 0),deadline(d),waiting,d.get('proto','tcp'))
+ return dict(n=n,pw=password if quick else '',end=endlabel(users[n]),proto=users[n]['proto'])
 def ctl(d):
  global prefix
  if d.get('op')=='bulk':return bulk_run(d,'ترمینال')
  op=d['op'];n=d.get('n','');me=man['owner'];tick()
  if op=='list':
-  r=report();return {k:dict(used=u['used'],limit=u['limit'],cap=ac.cap(u),days=period(k,u),end=endlabel(u),info=r[k][0],state=r[k][4],on=u['on']) for k,u in users.items()}
+  r=report();return {k:dict(used=u['used'],limit=u['limit'],cap=ac.cap(u),proto=protocol(u),days=period(k,u),end=endlabel(u),info=r[k][0],state=r[k][4],on=u['on']) for k,u in users.items()}
  if op=='health':return report()['_dashboard']
  if op=='dnsPolicy':
   dc.change_policy({k:d.get(k) for k in dc.KEYS},ac,users);ac.audit(me,'تنظیم اختیار فیلترها');return 'DNS options saved.'
@@ -1369,7 +1329,7 @@ def ctl(d):
  if op in ('quick','add'):
   result=create_account(d,op=='quick');ac.audit(result['n'],'add',peer='مدیر: ترمینال');return result
  if op=='get':
-  body=profile(n);ac.audit(n,op,peer='مدیر: ترمینال');return body
+  body,_=portal.profile(globals(),n,d);ac.audit(n,op,peer='مدیر: ترمینال');return body
  if op=='resetadmin':
   if n==me:ac.store('admin',d['pw'],True)
   elif n in man['ops']:

@@ -32,6 +32,7 @@ STATE = P('/var/lib/orvix')
 DNS = P('/var/lib/orvix-dns')
 HTTPS = P('/var/lib/orvix-https')
 ROOT = HTTPS/'data/caddy/pki/authorities/local/root.crt'
+IP_CERT = ETC/'ip-tls/current/fullchain.pem'
 UNITS = P('/etc/systemd/system')
 SYSCTL = P('/etc/sysctl.d/80-orvix.conf')
 CLI = P('/usr/local/bin/orvix')
@@ -39,7 +40,8 @@ ARCH = {'x86_64':'amd64','aarch64':'arm64'}
 DIGESTS = {'amd64':'5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb',
            'arm64':'5e377cff994fc9362a6fcf695c53f226cfca3a3ef85bd3a3687cf252d6310165'}
 DNS_UNITS = [f'orvix-dns@{i}.service' for i in range(16)]
-NETWORK = ipaddress.ip_network('10.93.0.0/24')
+NETWORK = ipaddress.ip_network('10.93.0.0/23')
+TUNNELS = {'tunorvix': 'orvix-vpn', 'tunorvixudp': 'orvix-vpn-udp'}
 
 
 def run(*cmd, **kwargs):
@@ -79,6 +81,8 @@ def require_ports(panel, vpn, mode=None):
     # Repeat checks after the prompt and package installation, before enabling services.
     for port in {panel, vpn, *ACME_PORTS.get(mode, ())} - {None}:
         must(free(port), f'TCP {port} is unavailable. No other service will be stopped.')
+    if vpn is not None:
+        must(free(vpn, socket.SOCK_DGRAM), f'OpenVPN needs UDP {vpn} as well as TCP. Choose a free port.')
     for port in DNS_PORTS:
         must(free(port) and free(port, socket.SOCK_DGRAM),
              f'ORVIX DNS needs TCP and UDP {port}. Use a dedicated VM.')
@@ -89,6 +93,9 @@ def tls_guidance(mode):
         return 'External certificate: you must renew it, update both installed files and restart orvix-https.'
     if mode == 'private':
         return 'IP mode uses a private CA. A domain is recommended for public trust.'
+    if mode == 'self-signed':
+        return ('Self-signed IP certificate. No public trust. Verify the SHA-256 fingerprint over SSH '
+                'before signing in and after automatic renewal. Use a domain for public trust.')
     methods = {80:'HTTP-01 on TCP 80', 443:'TLS-ALPN-01 on TCP 443'}
     challenges = ' or '.join(methods[p] for p in ACME_PORTS[mode])
     return ('Point A and any AAAA to this VM. For issuance and automatic renewal, keep public '
@@ -96,10 +103,11 @@ def tls_guidance(mode):
 
 
 def select_port(*, panel, other=None, interactive=True):
-    label = 'HTTPS panel port' if panel else 'OpenVPN TCP port'
+    label = 'HTTPS panel port' if panel else 'OpenVPN TCP + UDP port'
     defaults = PANEL_DEFAULTS if panel else VPN_DEFAULTS
     while True:
-        default = next((p for p in defaults if p != other and free(p)), None)
+        default = next((p for p in defaults if p != other and free(p) and
+                        (panel or free(p, socket.SOCK_DGRAM))), None)
         if not interactive:
             flag = '--panel-port' if panel else '--vpn-port'
             must(default, f'No free default for {label}. Specify {flag}.')
@@ -112,6 +120,8 @@ def select_port(*, panel, other=None, interactive=True):
                 raise ValueError('HTTPS and OpenVPN must use different TCP ports.')
             if not free(port):
                 raise ValueError(f'TCP {port} is unavailable. No other service will be stopped.')
+            if not panel and not free(port, socket.SOCK_DGRAM):
+                raise ValueError(f'UDP {port} is unavailable. Choose a free port for both TCP and UDP.')
             return port
         except ValueError as e:
             print(e)
@@ -120,7 +130,7 @@ def select_port(*, panel, other=None, interactive=True):
 def check():
     osinfo = platform.freedesktop_os_release()
     osid = osinfo.get('ID'); version = osinfo.get('VERSION_ID')
-    print('ORVIX Community 0.1.0-alpha.2 |',osinfo.get('PRETTY_NAME'),platform.machine(),flush=True)
+    print('ORVIX Community 0.1.0-alpha.3 |',osinfo.get('PRETTY_NAME'),platform.machine(),flush=True)
     must(version in {'debian':('12','13'),'ubuntu':('22.04','24.04','26.04')}.get(osid,()),
          'Use Debian 12/13 or Ubuntu 22.04/24.04/26.04. See README for tested releases.')
     must(platform.machine() in ARCH,'Requires amd64 or arm64.')
@@ -135,7 +145,8 @@ def check():
     for name in ('orvix-web','orvix-dns'):
         for kind in ('passwd','group'):
             must(sp.run(['getent',kind,name],stdout=sp.DEVNULL).returncode==2,f'{name} already exists.')
-    must(not P('/sys/class/net/tunorvix').exists(),'tunorvix exists.')
+    for interface in TUNNELS:
+        must(not P('/sys/class/net',interface).exists(),f'{interface} exists.')
     def running():
         for f in P('/proc').glob('[0-9]*/comm'):
             try:
@@ -227,11 +238,14 @@ def configure(dev,host,port,mode,vpn,provided):
     write(APP/'firewall',(SRC/'firewall').read_text(),0o700)
     write(ETC/'firewall.nft',(APP/'app/firewall.nft.in').read_text().replace('@WAN@',dev))
     run('nft','-c','-f',ETC/'firewall.nft')
-    write(ETC/'server.conf',(SRC/'server.conf.in').read_text().replace('@VPNPORT@',str(vpn)))
+    for filename in ('server.conf', 'server-udp.conf'):
+        write(ETC/filename,(SRC/(filename+'.in')).read_text().replace('@VPNPORT@',str(vpn)))
     authority=host+('' if port==443 else ':'+str(port))
     write(STATE/'authority',authority);write(STATE/'endpoint',f'{host} {vpn}')
     write(STATE/'panel-path','/'+secrets.token_urlsafe(18));write(STATE/'accounts.json','{}')
     write(STATE/'mode',mode)
+    if mode == 'self-signed':
+        run('/usr/bin/python3','-IB',APP/'setup/ipcert.py','--init')
     if provided:
         (ETC/'tls').mkdir();shutil.chown(ETC/'tls',group='orvix-web');(ETC/'tls').chmod(0o750)
         for name in ('fullchain.pem','key.pem'):
@@ -255,11 +269,16 @@ def configure(dev,host,port,mode,vpn,provided):
     run('systemctl','daemon-reload')
     require_ports(port,vpn,mode)
     run('systemctl','start','orvix-firewall')
-    run('systemctl','enable','--now','orvix-panel','orvix-vpn','orvix-https')
+    services = ['orvix-panel', *TUNNELS.values(), 'orvix-https']
+    if mode == 'self-signed':
+        services.append('orvix-ipcert.timer')
+    run('systemctl','enable','--now',*services)
     time.sleep(3)
-    states=out('systemctl','is-active','orvix-firewall','orvix-panel','orvix-vpn','orvix-https',*DNS_UNITS).splitlines()
-    must(states==['active']*(4+len(DNS_UNITS)),'Service startup incomplete. See systemctl --failed.')
-    must(P('/sys/class/net/tunorvix').exists(),'OpenVPN interface unavailable. Check journalctl -u orvix-vpn.')
+    services.extend(['orvix-firewall', *DNS_UNITS])
+    states=out('systemctl','is-active',*services).splitlines()
+    must(states==['active']*len(services),'Service startup incomplete. See systemctl --failed.')
+    for interface, unit in TUNNELS.items():
+        must(P('/sys/class/net',interface).exists(),f'OpenVPN interface unavailable. Check journalctl -u {unit}.')
     write(SYSCTL,'net.ipv4.ip_forward=1\n',0o644);run('sysctl','-p',SYSCTL)
 
 
@@ -268,11 +287,11 @@ def verify(timeout):
     host,sep,port=(STATE/'authority').read_text().partition(':');port=int(port or '443')
     url='https://'+(STATE/'authority').read_text()+'/vpn'+(STATE/'panel-path').read_text()
     mode=(STATE/'mode').read_text().strip()
-    private=mode=='private'
+    trust={'private': ROOT, 'self-signed': IP_CERT}.get(mode)
     end=time.monotonic()+timeout
     while True:
         try:
-            ctx=ssl.create_default_context(cafile=str(ROOT) if private else None)
+            ctx=ssl.create_default_context(cafile=str(trust) if trust else None)
             conn=http.client.HTTPSConnection(host,port,timeout=4,context=ctx)
             conn._create_connection=lambda *a,**kw:socket.create_connection(('127.0.0.1',port),4)
             conn.request('GET','/vpn'+(STATE/'panel-path').read_text())
@@ -284,10 +303,14 @@ def verify(timeout):
                              'See journalctl -u orvix-https. Run sudo /opt/orvix/check; do not reinstall.')
         time.sleep(3)
     print('HTTPS login verified locally:',url)
-    if private:
+    if mode == 'self-signed':
+        print(tls_guidance(mode))
+        print('Public certificate (never copy key.pem):',IP_CERT)
+        run('openssl','x509','-in',IP_CERT,'-noout','-fingerprint','-sha256','-enddate')
+    elif mode == 'private':
         print('IP mode: PRIVATE CA, not public trust. Transfer ONLY this public root over authenticated SSH:',ROOT)
         run('openssl','x509','-in',ROOT,'-noout','-fingerprint','-sha256')
-    print('Open the HTTPS and VPN TCP ports at the provider. Use sudo orvix for terminal management.')
+    print('Allow TCP for HTTPS, and both TCP and UDP for the VPN port at your provider. Use sudo orvix for terminal management.')
     if (STATE/'first-login').exists():
         print('Private terminal only: sudo orvix enroll')
         print('Lines: login, password, TOTP secret. Enroll the secret in your authenticator (SHA1 / 6 digits / 30s).')
@@ -312,10 +335,12 @@ def arguments():
     actions.add_argument('--check', action='store_true', help='Check prerequisites and local ports without installing')
     actions.add_argument('--verify', action='store_true', help='Verify HTTPS on an installed system')
     parser.add_argument('--panel-port', metavar='PORT', help='HTTPS TCP port (1-65535 except 80, reserved and browser-blocked ports); skip its prompt')
-    parser.add_argument('--vpn-port', metavar='PORT', help='OpenVPN TCP port (1-65535); skip its prompt')
-    parser.add_argument('--cert-dir', type=P, help='Trusted fullchain.pem and key.pem, managed externally')
+    parser.add_argument('--vpn-port', metavar='PORT', help='OpenVPN TCP + UDP port (1-65535); skip its prompt')
+    certs = parser.add_mutually_exclusive_group()
+    certs.add_argument('--cert-dir', type=P, help='Trusted fullchain.pem and key.pem, managed externally')
+    certs.add_argument('--ip-ca', action='store_true', help='For IPv4 use a private CA instead of a self-signed server certificate')
     args = parser.parse_args()
-    if args.verify and any(v is not None for v in (args.panel_port, args.vpn_port, args.cert_dir)):
+    if args.verify and (args.ip_ca or any(v is not None for v in (args.panel_port, args.vpn_port, args.cert_dir))):
         parser.error('--verify uses the installed configuration, not installation options.')
     try:
         if args.panel_port is not None:
@@ -346,17 +371,21 @@ def main():
     if args.check:
         must({port,vpn} <= available,'Selected ports are no longer available. Run the check again.')
         challenges=(available & {80,443}) - {vpn}
-        print(f'HTTPS panel: TCP {port} | OpenVPN: TCP {vpn} | Locally available ACME ports:',sorted(challenges))
+        require_ports(port,vpn)
+        print(f'HTTPS panel: TCP {port} | OpenVPN: TCP + UDP {vpn} | Locally available ACME ports:',sorted(challenges))
         if not challenges:print('No public ACME port available. Use --cert-dir or an IP.')
         return
     try:
         host,port,mode=choose(host,available,bool(args.cert_dir),panel_port=port,vpn_port=vpn)
     except ValueError as e:raise SystemExit('STOP: '+str(e))
+    if args.ip_ca:
+        must(mode == 'self-signed', '--ip-ca requires an IPv4 address, not a domain.')
+        mode = 'private'
     if args.cert_dir:
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(args.cert_dir/'fullchain.pem',args.cert_dir/'key.pem',password='')
         run('openssl','x509','-in',args.cert_dir/'fullchain.pem','-noout','-checkend','3600')
-    print(f'Admin: HTTPS {host}:{port} ({mode}) | OpenVPN: TCP {vpn} | pool: {NETWORK}')
+    print(f'Admin: HTTPS {host}:{port} ({mode}) | OpenVPN: TCP + UDP {vpn} | pools: {NETWORK}')
     print(tls_guidance(mode))
     print('Dedicated VM only. Installs packages, creates local keys, enables forwarding and ORVIX services.')
     print('Does not open cloud firewall ports. Take a VM snapshot before continuing.')

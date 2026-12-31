@@ -2,6 +2,13 @@
 
 Tests used newly generated credentials, isolated guest disks and an OpenVPN client in a separate network namespace. These are development checks, not a security certification or a public availability test.
 
+## 0.1.0-alpha.3
+
+- Fresh Debian 12 amd64 KVM guest, OpenVPN 2.6.14. Installed with an IPv4 address, HTTPS port 8448 and TCP + UDP port 12197. Verified the exact self-signed certificate over SSH, IP SAN, wrong-IP rejection and the login response. Replaced the on-disk leaf with a two-day test certificate and started the renewal unit. Caddy served a new fingerprint with over 364 days of validity without changing its PID. This accelerates expiry; it does not simulate a year of timer executions.
+- Chromium: TOTP sign-in, three test accounts, private subscriber sign-in and downloads of UDP and TCP OpenVPN and Mihomo files. The saved default remained UDP after exporting TCP. Checked both languages, light/dark themes and widths of 360, 768 and 1440 CSS pixels. Mihomo files were checked structurally; the actual tunnels below used OpenVPN on Linux.
+- A multi-interface test initially caught UDP responses sourced from the wrong address. Enabled `multihome` in the UDP server template and repeated the connection. Two client namespaces using one subscription reached the internet over TCP and UDP concurrently, including DNS over both UDP and TCP and an HTTPS request on each tunnel. A third connection was refused at the shared limit of two. Disconnecting only UDP in the panel left TCP working.
+- After a full power-off and cold boot all 22 checked units (including the renewal timer) were active. The renewed certificate persisted. Both earlier OpenVPN profiles reconnected, passed DNS and HTTPS probes, and appeared separately in the panel.
+
 ## 0.1.0-alpha.2
 
 - Cold boot on a second Debian 12 VM installed with the standalone installer: all 20 units active, private HTTPS certificate retained and an existing subscriber reconnected using OpenVPN.

@@ -72,7 +72,7 @@ class LocaleTests(unittest.TestCase):
 
     def test_renewal_policy_is_not_service_health(self):
         lang.select({'Accept-Language': 'en'})
-        for mode in ['auto', 'http', 'tls-alpn', 'private']:
+        for mode in ['auto', 'http', 'tls-alpn', 'private', 'self-signed']:
             self.assertIn('Automatic', lang.renewal_policy(mode))
         self.assertIn('Manual', lang.renewal_policy('provided'))
         self.assertEqual('Unknown', lang.renewal_policy(''))

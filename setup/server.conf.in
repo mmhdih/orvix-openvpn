@@ -25,11 +25,11 @@ push "redirect-gateway def1"
 push "dhcp-option DNS 10.93.0.1"
 push "block-ipv6"
 script-security 2
-learn-address /opt/orvix/app/verify-ip
+learn-address "/opt/orvix/app/verify-ip tcp"
 tmp-dir /var/lib/orvix/temp
-auth-user-pass-verify "/usr/bin/python3 -I /opt/orvix/app/access.py" via-file
-client-connect "/usr/bin/python3 -I /opt/orvix/app/access.py"
-client-disconnect "/usr/bin/python3 -I /opt/orvix/app/access.py"
+auth-user-pass-verify "/usr/bin/python3 -I /opt/orvix/app/access.py tcp" via-file
+client-connect "/usr/bin/python3 -I /opt/orvix/app/access.py tcp"
+client-disconnect "/usr/bin/python3 -I /opt/orvix/app/access.py tcp"
 status /var/lib/orvix/logs/live.csv 2
 status-version 2
 management /run/orvix-management/openvpn.sock unix

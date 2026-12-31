@@ -2,7 +2,7 @@
 Description=ORVIX dedicated packet filter
 After=nftables.service network-online.target
 Wants=network-online.target
-Before=orvix-vpn.service orvix-panel.service
+Before=orvix-vpn.service orvix-vpn-udp.service orvix-panel.service
 RefuseManualStop=yes
 
 [Service]

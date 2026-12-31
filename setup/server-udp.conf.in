@@ -1,0 +1,36 @@
+port @VPNPORT@
+proto udp4
+multihome
+dev tunorvixudp
+dev-type tun
+topology subnet
+server 10.93.1.0 255.255.255.0 nopool
+client-config-dir /var/lib/orvix/ccd
+ccd-exclusive
+duplicate-cn
+ca /var/lib/orvix/ca.pem
+cert /var/lib/orvix/server.pem
+key /var/lib/orvix/server.key
+dh none
+tls-crypt /var/lib/orvix/control.key
+tls-version-min 1.2
+verify-client-cert require
+remote-cert-tls client
+data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305
+allow-compression no
+keepalive 5 300
+persist-key
+persist-tun
+push "redirect-gateway def1"
+push "dhcp-option DNS 10.93.1.1"
+push "block-ipv6"
+script-security 2
+learn-address "/opt/orvix/app/verify-ip udp"
+tmp-dir /var/lib/orvix/temp
+auth-user-pass-verify "/usr/bin/python3 -I /opt/orvix/app/access.py udp" via-file
+client-connect "/usr/bin/python3 -I /opt/orvix/app/access.py udp"
+client-disconnect "/usr/bin/python3 -I /opt/orvix/app/access.py udp"
+status /var/lib/orvix/logs/live-udp.csv 2
+status-version 2
+management /run/orvix-management-udp/openvpn.sock unix
+verb 3
