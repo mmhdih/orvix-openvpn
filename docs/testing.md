@@ -2,6 +2,17 @@
 
 Tests used newly generated credentials, isolated guest disks and an OpenVPN client in a separate network namespace. These are development checks, not a security certification or a public availability test.
 
+## 0.1.0-alpha.2
+
+- Fresh Debian 12 amd64 VM, OpenVPN 2.6.14: rejected occupied TCP 22, accepted HTTPS 8448 and VPN 12197. Verified the private CA locally, all 20 services active. A real Chromium form reproduced a 403 with the old proxy policy. With the corrected policy, the admin signed in using TOTP, created a subscriber, and the subscriber downloaded both profile types in each language. Confirmed the selected port in both files and a real OpenVPN handshake on TCP 12197. A handshake alone is not an internet throughput test.
+
+- Both languages, light and dark themes. Admin dashboard: 12 sections, including dialogs and live status, tested at 390, 768 and 1440 CSS pixels. Subscriber portal: 180 test combinations, from 320 to 1440 CSS pixels. These were Chromium checks, not tests on every phone.
+- Checked Excel workbook direction, headings and sample data. Checked the format of optional Telegram alert headers without sending a message.
+- In separate network namespaces, Caddy 2.11.9 and Pebble 2.10.3 served the panel on 27543, validated via either 80 or 443 and successfully switched methods when one validation path was blocked. Restarting Caddy with its state intact reused the certificate.
+- For an accelerated renewal check the lab CA issued 55-second certificates, with the Caddy renewal scan interval reduced to two seconds only in the lab. On HTTPS port 8448 the verified certificate changed to a new serial and later expiry **before** the first certificate expired. No failed one-second probes were observed after initial issuance. Caddy was not restarted. This is not evidence of public issuance for a specific domain.
+
+## Earlier baseline · 0.1.0-alpha.1
+
 | Path | Observed result |
 |---|---|
 | Fresh Debian 12 amd64 and Ubuntu 24.04 amd64 | Installed OpenVPN from distro packages. Panel, HTTPS, firewall, VPN and 16 DNS selectors active. |

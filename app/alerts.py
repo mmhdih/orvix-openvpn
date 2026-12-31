@@ -30,7 +30,7 @@ def send(config, text):
         with_connection = http.client.HTTPSConnection('api.telegram.org',timeout=10)
         try:
             with_connection.request('POST','/bot'+config['token']+'/sendMessage',
-                urlencode({'chat_id':config['target'],'text':'[ORVIX · Service health]\n'+text}),
+                urlencode({'chat_id':config['target'],'text':('[ORVIX · Service health]\n' if config.get('language')=='en' else '[ORVIX · سلامت سرویس‌ها]\n')+text}),
                 {'Content-Type':'application/x-www-form-urlencoded'})
             result=with_connection.getresponse()
             if result.status==200 and json.loads(result.read(8192)).get('ok') is True:return
@@ -51,9 +51,11 @@ def configure():
     token=getpass.getpass('Your bot token (hidden): ');target=input('Your numeric chat ID: ').strip()
     if not re.fullmatch(r'\d{5,20}:[a-zA-Z0-9_-]{25,80}',token) or not re.fullmatch('-?[0-9]{1,20}',target):
         raise SystemExit('Invalid token or chat ID format.')
+    lang=input('Message language [fa/en] (fa): ').strip().lower() or 'fa'
+    if lang not in ('en','fa'):raise SystemExit('Use fa or en.')
     if input('Send a test to this chat and enable service alerts? [y/N] ').lower()!='y':return
-    cfg={'token':token,'target':target}
-    send(cfg,'پیام آزمایشی؛ اعلان تغییر وضعیت سرویس‌ها فعال شد.')
+    cfg={'token':token,'target':target,'language':lang}
+    send(cfg,'Service alert test.' if lang=='en' else 'پیام آزمایشی اعلان وضعیت سرویس‌ها.')
     save(CONFIG,cfg);LAST.unlink(missing_ok=True)
     subprocess.run(['systemctl','enable','--now',TIMER],check=True)
     print('Enabled.')
@@ -67,7 +69,12 @@ def monitor():
     failed=[name for name,state in zip(names,states) if state!='active']
     old=json.loads(LAST.read_text()) if LAST.exists() else []
     if failed!=old:
-        send(json.loads(CONFIG.read_text()),'سرویس غیرفعال: '+', '.join(failed) if failed else 'همهٔ سرویس‌ها دوباره فعال‌اند.')
+        config=json.loads(CONFIG.read_text())
+        if config.get('language')=='en':
+            message='Inactive services: '+', '.join(failed) if failed else 'All services are active again.'
+        else:
+            message='سرویس غیرفعال: '+', '.join(failed) if failed else 'همهٔ سرویس‌ها دوباره فعال‌اند.'
+        send(config,message)
         save(LAST,failed)
 
 

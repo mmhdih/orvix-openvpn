@@ -4,6 +4,11 @@
 import ipaddress
 import re
 
+PANEL_DEFAULTS = (443, 8443, 9443, 10443)
+VPN_DEFAULTS = (1194, 1195, 21194)
+DNS_PORTS = (5354, *range(15440, 15455))
+ACME_PORTS = {'auto': (80, 443), 'tls-alpn': (443,), 'http': (80,)}
+
 
 def target(value):
     host = value.strip().lower().removesuffix('.')
@@ -20,23 +25,44 @@ def target(value):
     return str(ip), True
 
 
-def choose(value, free, external=False):
+def listener_port(value, *, panel=False):
+    if not re.fullmatch(r'[0-9]{1,5}', str(value)) or not 1 <= int(value) <= 65535:
+        raise ValueError('Enter a decimal TCP port from 1 to 65535.')
+    port = int(value)
+    if port in DNS_PORTS:
+        raise ValueError(f'Port {port} is reserved for ORVIX DNS.')
+    if panel and port == 80:
+        raise ValueError('TCP 80 is the HTTP port, not an HTTPS panel port.')
+    return port
+
+
+def choose(value, free, external=False, *, panel_port=None, vpn_port=None):
     host, ip = target(value)
-    port = next((p for p in (443, 8443, 9443, 10443) if p in free), None)
-    if not port:
+    if vpn_port is not None:
+        vpn_port = listener_port(vpn_port)
+        if vpn_port not in free:
+            raise ValueError(f'OpenVPN TCP port {vpn_port} is unavailable.')
+    available = free - {vpn_port}
+    if panel_port is None:
+        port = next((p for p in PANEL_DEFAULTS if p in available), None)
+    else:
+        port = listener_port(panel_port, panel=True)
+    if port not in available:
         raise ValueError('No available HTTPS port. No other service will be stopped.')
     if external:
         mode = 'provided'
     elif ip:
         mode = 'private'
-    elif 80 in free and port == 443:
+    elif {80, 443} <= available:
         mode = 'auto'
-    elif port == 443:
+    elif 443 in available:
         mode = 'tls-alpn'
-    elif 80 in free:
+    elif 80 in available:
         mode = 'http'
     else:
-        raise ValueError('Ports 80 and 443 are in use. Supply a DNS-01 certificate with --cert-dir or use an IP.')
+        hint = ' Choose another VPN port.' if vpn_port in (80, 443) else ''
+        raise ValueError('ACME requires public TCP 80 or 443; a custom panel port cannot replace them.'
+                         + hint + ' Alternatives: a DNS-01 certificate with --cert-dir or an IP with a private CA.')
     return host, port, mode
 
 
@@ -49,10 +75,12 @@ def caddy(host, port, mode):
         flags = {'auto': '', 'tls-alpn': 'disable_http_challenge', 'http': 'disable_tlsalpn_challenge'}
         tls = ('tls {\n        issuer acme {\n            dir https://acme-v02.api.letsencrypt.org/directory\n            '
                + flags[mode] + '\n        }\n    }')
+    # Keep the issuer's standard challenge ports independent of the HTTPS site.
+    # Caddy serves challenges itself; do not proxy the panel on another port.
     return f"""{{
     admin off
     default_sni {host}
-    auto_https disable_redirects
+    auto_https {'off' if mode == 'provided' else 'disable_redirects'}
     skip_install_trust
     servers {{
         protocols h1 h2
@@ -66,7 +94,7 @@ https://{host}:{port} {{
     {tls}
     header {{
         -Server
-        Referrer-Policy no-referrer
+        Referrer-Policy same-origin
         X-Content-Type-Options nosniff
         X-Frame-Options DENY
     }}

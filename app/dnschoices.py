@@ -94,29 +94,35 @@ def config(mask):
     return '\n'.join(lines)+'\n'
 
 
+EN_TITLES={'ads':'Ads and trackers','ir':'Iranian domains','cn':'Chinese domains','ru':'Russian domains'}
+EN_MODES={'yes':'Optional · on by default','no':'Optional · off by default','on':'Always on','off':'Always off'}
+
 def policy_ui(form):
-    c=read();out='<div id=policyPicker><h2>اختیار فیلترها برای مشترک‌ها</h2><p>حالت اختیاری به هر مشترک اجازه می‌دهد از لینک ثابت خود انتخاب کند. حالت همیشه روشن یا خاموش، انتخاب همه را قفل می‌کند. با بازگشت به حالت اختیاری، انتخاب قبلی افراد برمی‌گردد.</p>'+form('dnsPolicy')+'<div class=pair>'
-    for key,label in TITLES.items():
+    from orvix_lang import T
+    c=read();out='<div id=policyPicker><h2>'+T('اختیار فیلترها برای مشترک‌ها','Subscriber filter permissions')+'</h2><p>'+T('حالت اختیاری به هر مشترک اجازه می‌دهد از لینک ثابت خود انتخاب کند. حالت همیشه روشن یا خاموش، انتخاب همه را قفل می‌کند. با بازگشت به حالت اختیاری، انتخاب قبلی افراد برمی‌گردد.','Optional filters let subscribers choose in their portal. Always on or off locks a filter for everyone. Switching back to optional restores saved choices.')+'</p>'+form('dnsPolicy')+'<div class=pair>'
+    for key,label in T(TITLES, EN_TITLES).items():
         out+=f'<label>{label}<select name="{key}" required>'
-        for v,t in MODES.items():out+=f'<option value="{v}"'+(' selected' if c['modes'][key]==v else '')+'>'+t+'</option>'
+        for v,t in T(MODES, EN_MODES).items():out+=f'<option value="{v}"'+(' selected' if c['modes'][key]==v else '')+'>'+t+'</option>'
         out+='</select></label>'
-    return out+'</div><p>این تنظیمات فقط برای DNS عبوری از VPN هستند. برداشتن فیلتر یک کشور می‌تواند درخواست نام دامنه را به DNS بالادست بفرستد؛ محدودیت آی‌پی سرور و مسیر مستقیم جدا هستند. کلید اصلی تبلیغات در پایین، بر انتخاب تبلیغات اولویت دارد.</p><button class=primary>ذخیرهٔ اختیار مشترک‌ها</button></form></div><hr>'
+    return out+'</div><p>'+T('این تنظیمات فقط برای DNS عبوری از VPN هستند. برداشتن فیلتر یک کشور می‌تواند درخواست نام دامنه را به DNS بالادست بفرستد؛ محدودیت آی‌پی سرور و مسیر مستقیم جدا هستند. کلید اصلی تبلیغات در پایین، بر انتخاب تبلیغات اولویت دارد.','Only DNS through the VPN is affected. Unblocked domain queries may reach upstream DNS. Direct routes and IP restrictions are separate. The global ad switch below takes precedence.')+'</p><button class=primary>'+T('ذخیرهٔ اختیار مشترک‌ها','Save permissions')+'</button></form></div><hr>'
 
 def user_ui(n,form,saved):
+    from orvix_lang import T
     c=read();states=selected(n,c,ads_enabled());prefs=c['users'].get(n,{})
-    out='<section id=filterSettings class=box><h2>فیلترهای من</h2><small>فقط روی حساب تو و دستگاه‌های همین اشتراک اثر دارد.</small>'
-    if saved:out+='<strong role=status>ذخیره شد. اگر هنوز نتیجهٔ قبلی را می‌بینی، یک بار اتصال را قطع و وصل کن.</strong>'
+    out='<section id=filterSettings class=box><h2>'+T('فیلترهای من','My filters')+'</h2><small>'+T('فقط روی حساب تو و دستگاه‌های همین اشتراک اثر دارد.','Applies only to this account and its devices.')+'</small>'
+    if saved:out+='<strong role=status>'+T('ذخیره شد. اگر هنوز نتیجهٔ قبلی را می‌بینی، یک بار اتصال را قطع و وصل کن.','Saved. Reconnect if you still see cached results.')+'</strong>'
     out+=form('userFilters');any_open=False
-    for k,label in TITLES.items():
-        v,locked=states[k];now='روشن' if v else 'خاموش'
-        out+=f'<div class=filterrow><div><label for="dns_{k}">{label}</label><small>وضعیت: {now}</small></div>'
-        if locked:out+='<span class=locked>تعیین‌شده توسط مدیر</span>'
+    for k,label in T(TITLES, EN_TITLES).items():
+        v,locked=states[k];now=T('روشن','On') if v else T('خاموش','Off')
+        status_text=T('وضعیت: ','Status: ')
+        out+=f'<div class=filterrow><div><label for="dns_{k}">{label}</label><small>{status_text}{now}</small></div>'
+        if locked:out+='<span class=locked>'+T('تعیین‌شده توسط مدیر','Set by administrator')+'</span>'
         else:
             any_open=True;val=('on' if prefs[k] else 'off') if k in prefs else 'default'
             out+=f'<select id="dns_{k}" aria-label="{label}" name={k}>'
-            for key,text in [('default','پیش‌فرض مدیر'),('on','روشن'),('off','خاموش')]:out+=f'<option value={key}'+(' selected' if val==key else '')+'>'+text+'</option>'
+            for key,text in [('default',T('پیش‌فرض مدیر','Admin default')),('on',T('روشن','On')),('off',T('خاموش','Off'))]:out+=f'<option value={key}'+(' selected' if val==key else '')+'>'+text+'</option>'
             out+='</select>'
         out+='</div>'
-    if any_open:out+='<button type=submit class=primary>ذخیرهٔ فیلترهای من</button>'
-    out+='</form><small>روشن یعنی مسدود کردن دامنه‌های فهرست‌شده در DNS این VPN. ترافیک مستقیم یا DNS رمزگذاری‌شده شامل نمی‌شود. خاموش کردن، محدودیت آی‌پی سرور را برنمی‌دارد. تبلیغی که از خودِ دامنهٔ محتوا می‌آید ممکن است بماند.</small></section>'
+    if any_open:out+='<button type=submit class=primary>'+T('ذخیرهٔ فیلترهای من','Save my filters')+'</button>'
+    out+='</form><small>'+T('روشن یعنی مسدود کردن دامنه‌های فهرست‌شده در DNS این VPN. ترافیک مستقیم یا DNS رمزگذاری‌شده شامل نمی‌شود. خاموش کردن، محدودیت آی‌پی سرور را برنمی‌دارد. تبلیغی که از خودِ دامنهٔ محتوا می‌آید ممکن است بماند.','On blocks listed domains on VPN DNS. Direct traffic and encrypted DNS are excluded. Turning a filter off does not remove server IP restrictions. Ads served from the content domain may remain.')+'</small></section>'
     return out
