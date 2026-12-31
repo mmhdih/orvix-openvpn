@@ -62,13 +62,31 @@ def sample(barrier=0, *, sources=SOURCES):
         return result('invalid')
 
 
+def snapshot(barrier=0, *, sources=SOURCES):
+    """Keep partial rows for the admin list, never for account-wide totals."""
+    rows, meta = sample(barrier, sources=sources)
+    if rows is None and len(sources) == 2:
+        for proto, path in sources.items():
+            subset, info = sample(barrier, sources={proto: path})
+            if subset is not None:
+                return subset, dict(info, sessionState='partial', available=proto.upper())
+    return rows, meta
+
+
 def disconnect(name, which, drain, manage, leased_ips):
     """An acknowledgement alone does not confirm a disconnect or release."""
     deadline = time.monotonic() + 2.5
     result = dict(disconnect='failed', matched=0, sent=0, access='unchanged')
 
+    protocols = SOCKETS.keys()
+    if which and not drain:
+        selected = which.partition(':')[0]
+        if selected not in SOCKETS:
+            return result
+        protocols = (selected,)
+
     def current():
-        rows = [row + [proto] for proto in SOCKETS
+        rows = [row + [proto] for proto in protocols
                 for row in manage(proto, 'status 2', deadline) if row[1] == name]
         return {identity(row): row for row in rows}
 

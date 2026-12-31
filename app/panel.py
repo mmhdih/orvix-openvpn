@@ -217,7 +217,8 @@ def page(csrf,me,sid):
  def btn(op,text,n=''):return form(op,n)+f'<button class="{op}">{text}</button></form>'
  has_routes=bool(ac.routes('').strip())
  def download(n='',user=None):
-  choices='<option value=ovpn>OpenVPN · OVPN</option><option value=mihomo>Mihomo · YAML</option>'
+  choices='<option value=ovpn>OpenVPN · OVPN</option>'
+  if portal.manager_export_allowed('mihomo',owner=owner(me)):choices+='<option value=mihomo>Mihomo · YAML</option>'
   if has_routes and (not n or direct(n)):
    choices+='<option value=linux>'+T('هوشمند لینوکس · OVPN','Linux smart · OVPN')+'</option>'
   return (form('get',n)+'<label>'+T('نوع فایل','File type')+'<select name=format>'+choices+'</select></label>'
@@ -520,6 +521,7 @@ dialog{width:min(500px,94%);max-height:90vh;max-height:90dvh;overflow:auto;color
   'separator':T("، ",", "),
   'high':T(" · مصرف بالای ۸۰٪: "," · Over 80% used: "),
   'noReport':T("گزارش نشست‌ها در دسترس نیست.","Session data is unavailable."),
+  'partial':T("ناقص؛ فقط نشست‌های این پروتکل در دسترس است: ","Partial; only this protocol is available: "),
   'noSessions':T("نشست فعالی وجود ندارد.","No active sessions."),
   'incoming':T("ورودی: ","Incoming IP: "),
   'internal':T(" · داخلی: "," · Internal IP: "),
@@ -658,14 +660,19 @@ let r=await request2(data);if(!r)return;if(op==='diagnose'){$('#diagnosis').text
 document.addEventListener('submit',act);
 const safe=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function drawSummary(m){$('#todayBytes').textContent=bytes(m.today);$('#monthBytes').textContent=bytes(m.month);$('#speed').textContent=m.online===null?ui.unknown:'↑ '+bytes(m.up)+ui.perSecond+' · ↓ '+bytes(m.down)+ui.perSecond;$('#netSummary').textContent=ui.sessions+(m.online===null?'—':fa(m.online.length));$('#since').textContent=ui.since+m.since+ui.tehran;const max=Math.max(1,...m.series.map(x=>x[1]||0));$('#bars').innerHTML=m.series.map(([h,v])=>`<i class="${v===null?'gap':''}" title="${fmt(h)}${ui.clock}${v===null?ui.gap:bytes(v)}" style="height:${100*(v||0)/max}%"></i>`).join('');$('#attention').classList.toggle('alert',!!(m.expiring.length||m.low.length));$('#attention').textContent=ui.expiring+(m.expiring.join(ui.separator)||'—')+ui.high+(m.low.join(ui.separator)||'—');
-if(m.online===null||(!$('#connections').hidden&&!busyUI)){const kickform=(n,id,op,t)=>`<form method=post><input type=hidden name=op value="${op}"><input type=hidden name=n value="${safe(n)}"><input type=hidden name=csrf value="${csrf2}"><input type=hidden name=which value="${safe(id)}"><button class=off>${t}</button></form>`;$('#liveRows').innerHTML=!m.online?ui.noReport:!m.online.length?ui.noSessions:m.online.map(([n,id,ip,peer,at,tx,rx,age,proto])=>`<article><h3>${safe(n)} · <bdi>${safe(proto)}</bdi></h3><p>${ui.incoming}<bdi>${safe(peer)}</bdi>${ui.internal}<bdi>${safe(ip)}</bdi><br>${ui.from}${safe(at)} · ${fmt(Math.floor(age/60))}${ui.minutes}${bytes(tx)}${ui.received}${bytes(rx)}</p><div class=tools>${kickform(n,id,'kick',ui.disconnect)+kickform(n,'','kickall',ui.disconnectAll)}</div></article>`).join('')}}
+const partial=m.sessionState==='partial';
+if(partial){$('#speed').textContent=ui.unknown;$('#netSummary').textContent=ui.sessions+'—'}
+if(m.online===null||(!$('#connections').hidden&&!busyUI)){
+ const kickform=(n,id,op,t)=>`<form method=post><input type=hidden name=op value="${op}"><input type=hidden name=n value="${safe(n)}"><input type=hidden name=csrf value="${csrf2}"><input type=hidden name=which value="${safe(id)}"><button class=off>${t}</button></form>`;
+ $('#liveRows').innerHTML=!m.online?ui.noReport:!m.online.length?(partial?ui.noStatus:ui.noSessions):m.online.map(([n,id,ip,peer,at,tx,rx,age,proto])=>`<article><h3>${safe(n)} · <bdi>${safe(proto)}</bdi></h3><p>${ui.incoming}<bdi>${safe(peer)}</bdi>${ui.internal}<bdi>${safe(ip)}</bdi><br>${ui.from}${safe(at)} · ${fmt(Math.floor(age/60))}${ui.minutes}${bytes(tx)}${ui.received}${bytes(rx)}</p><div class=tools>${kickform(n,id,'kick',ui.disconnect)+(partial?'':kickform(n,'','kickall',ui.disconnectAll))}</div></article>`).join('')
+}}
 $('#renewLive').onclick=()=>load();$('[data-tab=connections]').addEventListener('click',()=>load());
 async function syncCards(m){const grid=$('#users .grid');if(grid.dataset.rev===m.rev||busyUI||$('dialog[open]'))return;let res=await fetch(location.pathname);if(!res.ok)return;let temp=new DOMParser().parseFromString(await res.text(),'text/html'),g=temp.querySelector('#users .grid');if(!g||$('dialog[open]')||busyUI)return;let delivered=$('#portalReceipt');if(!delivered||delivered.hidden){let list=$('#portal select[name=n]'),fresh=temp.querySelector('#portal select[name=n]');if(list&&fresh){let val=list.value;list.innerHTML=fresh.innerHTML;if([...list.options].some(o=>o.value===val))list.value=val}}let chosen=new Set(pick()),expanded=new Set(cards.filter(x=>x.classList.contains('expanded')).map(x=>x.dataset.user));grid.replaceWith(g);cards=all('[data-user]');for(let c of cards){c.querySelector('.pick').checked=chosen.has(c.dataset.user);expandCard(c,expanded.has(c.dataset.user))}let oldUser=lu.value;lu.innerHTML=temp.querySelector('#logUser').innerHTML;lu.value=oldUser;wireCards();bindCal(g);counts2();apply()}
 
  function show(r){sessionsFresh=r._meta.sessionState==='fresh';let a=0,b=0,c=0,valid=sessionsFresh;const expanded=$('#netDetails')?.open;$('#health').innerHTML=r._meta.network;if(expanded&&$('#netDetails'))$('#netDetails').open=true;$('#netError').textContent='';cards.forEach(x=>{if(!Object.hasOwn(r,x.dataset.user))return;let [info,used,count,total,state]=r[x.dataset.user];if(state!==x.dataset.state){note.hidden=false;note.className='flash';note.textContent=ui.changed;x.dataset.state=state;let badge=x.querySelector('.pill,.bad');badge.textContent=ui.states[state]||ui.unknown;badge.className=state==='فعال'?'pill':'bad';if(x.querySelector('.get'))x.querySelector('.get').disabled=state!=='فعال'}x.dataset.online=!sessionsFresh?'unknown':count>0?'yes':'no';let panel=x.querySelector('.connPanel');if(panel&&(!sessionsFresh||!panel.contains(document.getSelection()?.anchorNode)))panel.innerHTML=r[x.dataset.user][5];x.querySelector('progress').value=used;x.querySelector('.amount').textContent=bytes(used);x.querySelector('.count').textContent=fmt(+count||0)+(+x.dataset.limit?ui.of+fmt(+x.dataset.limit)+(+x.dataset.limit===1?ui.connection:ui.connections):(+count===1?ui.singleLimit:ui.noLimit));x.querySelector('.lifetime').textContent=ui.lifetime+bytes(total);if(!Number.isFinite(+count)){valid=false;x.querySelector('.count').textContent=ui.unknown}a+=+count;b+=count>0;c+=total});apply();$('#live').textContent=valid?fmt(a):'—';$('#people').textContent=valid?fmt(b):'—';$('#total').textContent=fmt(cards.length);$('#traffic').textContent=bytes(c);sampleLabel(r._meta)}
  let sampleTimer,liveSeq=0;
  function sampleLabel(m){
-  const state={fresh:ui.fresh,stale:ui.stale,missing:ui.missing,invalid:ui.invalid}[m.sessionState];
+  const state={fresh:ui.fresh,stale:ui.stale,missing:ui.missing,invalid:ui.invalid,partial:ui.partial+m.available}[m.sessionState];
   const label=ui.sample+state+(m.sessionAge==null?'':' · '+fmt(Math.max(0,m.sessionAge))+ui.ago);
   for(let el of all('.sessionAge,#now'))el.textContent=label;
  }
@@ -678,7 +685,7 @@ async function syncCards(m){const grid=$('#users .grid');if(grid.dataset.rev===m
   apply();
  }
  async function load(){const seq=++liveSeq;try{let r=await fetch('/live');if(r.status===401)return location.reload();if(!r.ok)throw Error();let r2=await r.json(),m=r2._meta;if(seq!==liveSeq)return;await syncCards(m);if(seq!==liveSeq)return;clearTimeout(sampleTimer);drawSummary(m);show(r2);
- if(sessionsFresh)sampleTimer=setTimeout(()=>expireSample({sessionState:'stale',sessionAge:m.sessionMaxAge}),Math.max(0,m.sessionMaxAge-m.sessionAge)*1000)
+ if(sessionsFresh||m.sessionState==='partial')sampleTimer=setTimeout(()=>expireSample({sessionState:'stale',sessionAge:m.sessionMaxAge}),Math.max(0,m.sessionMaxAge-m.sessionAge)*1000)
  }catch{if(seq!==liveSeq)return;clearTimeout(sampleTimer);$('#netError').textContent=ui.staleError;expireSample({sessionState:'missing'})}}
  $('#refresh').onclick=load;load();setInterval(()=>{if(!document.hidden)load()},5000)'''+portal.js()+'''</script></html>'''
 from http.cookies import SimpleCookie
@@ -1085,7 +1092,9 @@ def health():
 def dash(current):
  return ' · '.join(x+': '+y for x,y in zip(['HTTPS','OpenVPN TCP','OpenVPN UDP','ORVIX'],health()['sv']))
 def report():
- current,freshness=session_sample();out={"_dashboard":dash(current)};now=time.monotonic()
+ visible,freshness=vs.snapshot(session_barrier)
+ current=visible if freshness['sessionState']=='fresh' else None
+ out={"_dashboard":dash(current)};now=time.monotonic()
  for n,u in users.items():
   rs=(current or {}).get(n,[]);last=ac.db.execute('SELECT t FROM last WHERE n=?',(n,)).fetchone();prior=sample.get(n)
   if prior and now-prior[0]>=1:rates[n]=max(0,(u['used']-prior[1])/(now-prior[0]))
@@ -1100,7 +1109,7 @@ def report():
   else:
    for r in rs:a.extend([f'{r[-1].upper()} · آی‌پی داخلی: {r[3]} · آی‌پی ورودی: {peers.get(r[3]) or "نامشخص"}',f'ارسال کاربر: {r[5]} بایت · دریافت: {r[6]} بایت · از {stamp(int(r[8]))}'])
   out[n]=['\n'.join(a),u['used'],count,u.get('history',0)+u['used'],'تعلیق' if not u['on'] else 'منقضی' if u['end']<=time.time() else 'اتمام حجم' if u['limit'] and u['used']>=u['limit'] else 'فعال',sessionview(rs,peers,last,rates.get(n,0),u['used'],current is not None)]
- out['_meta']=dict(stats2(current),**freshness);out['_meta']['network']=netview(current,out['_meta']);return out
+ out['_meta']=dict(stats2(visible),**freshness);out['_meta']['network']=netview(current,out['_meta']);return out
 def logview(n,params):
  where=[];args=[]
  if n:where.append('n=?');args.append(n)
@@ -1275,7 +1284,9 @@ class H(BaseHTTPRequestHandler):
    if op=='logout':sessions.pop(sid);pending.pop(sid,None);ac.audit(me,op);return self.reply('',303,cookie='')
 
    tick()
-   if op=='get':body,name=portal.profile(globals(),n,d);ac.audit(n,op);return self.reply(body,name=name)
+   if op=='get':
+    if not portal.manager_export_allowed(d.get('format','ovpn'),owner=owner(me)):return self.reply('',403)
+    body,name=portal.profile(globals(),n,d);ac.audit(n,op);return self.reply(body,name=name)
    if op=='delete':
     remove_user(n,d)
     result=dict(disconnect_sessions(n,drain=True),access='deleted')

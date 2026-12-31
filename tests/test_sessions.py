@@ -11,6 +11,32 @@ import vpn_sessions as vs
 
 
 class DualTransport(unittest.TestCase):
+    def test_outage_preserves_only_fresh_rows_and_targeted_controls(self):
+        for healthy, other in [('tcp', 'udp'), ('udp', 'tcp')]:
+            with self.subTest(healthy=healthy), tempfile.TemporaryDirectory() as temp:
+                now = int(time.time())
+                sources = {proto: Path(temp)/proto for proto in ('tcp', 'udp')}
+                row = f'CLIENT_LIST,Ada,192.0.2.2:123,10.93.0.2,,10,11,start,{now},Ada,0,0'
+                status = f'TIME,now,{now}\nHEADER,CLIENT_LIST,Common Name\n{row}\nEND\n'
+                sources[healthy].write_text(status)
+                sources[other].write_text(status.replace('END\n',''))
+                self.assertIsNone(vs.sample(sources=sources)[0])
+                rows, meta = vs.snapshot(sources=sources)
+                self.assertEqual(meta['sessionState'], 'partial')
+                self.assertEqual(meta['available'], healthy.upper())
+                self.assertEqual([r[-1] for r in rows['Ada']], [healthy])
+                target = vs.identity(rows['Ada'][0])
+                calls = []
+                def manage(proto, cmd, deadline):
+                    if proto == other:
+                        raise OSError('offline')
+                    if cmd == 'status 2':
+                        return [] if calls else [row.split(',')]
+                    calls.append((proto,cmd))
+                self.assertEqual(vs.disconnect('Ada',target,False,manage,set)['disconnect'],'confirmed')
+                self.assertEqual(calls,[(healthy,'client-kill 0')])
+                self.assertEqual(vs.disconnect('Ada','',True,manage,set)['disconnect'],'failed')
+
     def test_selected_kick_never_targets_the_other_daemon(self):
         rows = {proto: [['CLIENT_LIST','Ada','192.0.2.8:3077',f'10.93.{i}.2','','0','0','start','120','Ada','0']]
                 for i, proto in enumerate(('tcp', 'udp'))}

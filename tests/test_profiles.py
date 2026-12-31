@@ -20,6 +20,13 @@ import transport
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_limited_manager_cannot_request_embedded_credentials(self):
+        self.assertFalse(portal.manager_export_allowed('mihomo', owner=False))
+        self.assertTrue(portal.manager_export_allowed('mihomo', owner=True))
+        for fmt in ('ovpn','linux'):
+            self.assertTrue(portal.manager_export_allowed(fmt, owner=False))
+        self.assertFalse(portal.manager_export_allowed('other', owner=True))
+
     def test_only_missing_protocol_falls_back(self):
         self.assertEqual(transport.protocol({}), 'tcp')
         account = {'proto': 'udp'}

@@ -30,7 +30,7 @@ sudo journalctl -u orvix-https -n 30 --no-pager
 
 ## TCP and UDP
 
-Use one VPN port number, open for both protocols. TCP and UDP have separate OpenVPN services and independent session IDs. Both use the same account database, validity dates, quota and connection limit. Changing the preferred transport does not invalidate a file. Reimport the new profile on the device. When either status sample is stale, the combined list is unknown, not zero. If a profile works over TCP but not UDP, check the provider firewall and forwarding rules for UDP and check `systemctl status orvix-vpn-udp`.
+Use one VPN port number, open for both protocols. TCP and UDP have separate OpenVPN services and independent session IDs. Both use the same account database, validity dates, quota and connection limit. Changing the preferred transport does not invalidate a file. Reimport the new profile on the device. When one status sample is stale, totals are unknown, not zero. The active sessions tab labels the partial view and still allows disconnecting individual sessions on the healthy protocol. Disconnect-all and certificate reissue require both management sockets. Limited web managers may export OVPN files but not Mihomo profiles, which contain an embedded credential. If a profile works over TCP but not UDP, check the provider firewall and forwarding rules for UDP and check `systemctl status orvix-vpn-udp`.
 
 ## Subscriber choices
 

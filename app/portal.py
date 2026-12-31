@@ -420,6 +420,11 @@ def _renewal(g, n, form):
     return body + '</section>'
 
 
+def manager_export_allowed(kind, *, owner):
+    # Mihomo embeds a working credential; never grant this to limited managers.
+    return kind in ('ovpn', 'linux') or (owner and kind == 'mihomo')
+
+
 def protocol_select(user, *, default=False):
     current = protocol(user)
     label = T('پروتکل پیش‌فرض', 'Default protocol') if default else T('پروتکل این فایل', 'Protocol for this file')
