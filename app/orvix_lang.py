@@ -200,26 +200,67 @@ def event_name(op, labels):
     return EN_EVENTS.get(op, op) if en() else labels.get(op, op)
 
 
+def digits(value):
+    return str(value) if en() else str(value).translate(str.maketrans('0123456789.,', '۰۱۲۳۴۵۶۷۸۹٫٬'))
+
+
+# Reserved IDs are outside the alphabet allowed for operator-defined names.
+BUILTIN_PLANS = {
+    '@trial': ('آزمایشی', 'Trial'), '@basic': ('اقتصادی', 'Basic'),
+    '@standard': ('استاندارد', 'Standard'), '@family': ('خانوادگی', 'Family'),
+    '@premium': ('ویژه', 'Premium'),
+}
+
+
 def display_plan(name):
-    return T(name, {'آزمایشی':'Trial', 'اقتصادی':'Basic', 'استاندارد':'Standard',
-                    'خانوادگی':'Family', 'ویژه':'Premium'}.get(name, name))
+    return T(*BUILTIN_PLANS[name]) if name in BUILTIN_PLANS else name
+
+
+def plan_key(title, selected, plans):
+    if selected and selected not in plans:
+        raise ValueError('Unknown preset')
+    if selected and title == display_plan(selected):
+        return selected
+    for key, labels in BUILTIN_PLANS.items():
+        if key in plans and any(title.casefold() == label.casefold() for label in labels):
+            raise ValueError('Ambiguous preset title')
+    return title
 
 
 def audit_detail(peer, op):
-    if not en() or not peer.startswith('مدیر: '):
+    if not peer.startswith('مدیر: '):
         return peer
     actor, sep, detail = peer.removeprefix('مدیر: ').partition(' · ')
-    if actor == 'ترمینال':
-        actor = 'Terminal'
     if op in ('plan', 'delplan', 'applyplan'):
         detail = display_plan(detail)
+    elif not en():
+        return peer
     elif detail.startswith('گروهی'):
         detail = 'Batch' + detail[len('گروهی'):]
     elif op == 'direct':
         detail = {'روشن': 'On', 'خاموش': 'Off'}.get(detail, detail)
     elif op in ('kick','kickall','reissue','delete'):
         detail = local_disconnect(detail)
-    return 'Admin: ' + actor + sep + detail
+    if actor == 'ترمینال':
+        actor = T('ترمینال', 'Terminal')
+    return T('مدیر: ', 'Admin: ') + actor + sep + detail
+
+
+def disconnect_message(result):
+    """Persist the same audit text regardless of the operator's locale."""
+    status = result['disconnect']
+    if status == 'confirmed':
+        text = 'قطع نشست‌های انتخاب‌شده تأیید شد.' if result['matched'] else 'نشست مورد نظر دیگر فعال نیست.'
+    elif status == 'pending':
+        text = 'قطع نشست هنوز تأیید نشده است. وضعیت را دوباره بررسی کن.'
+    else:
+        text = 'خواندن وضعیت یا اجرای فرمان قطع ناموفق بود. نتیجهٔ قطع را بررسی کن.'
+    return text + ' ' + {
+        'unchanged': 'دسترسی اشتراک تغییر نکرد؛ اتصال مجدد ممکن است.',
+        'suspended': 'صدور انجام نشد؛ اشتراک معلق است. پس از بررسی و صدور موفق، در صورت نیاز آن را فعال کن.',
+        'reissued': 'گواهی تازه صادر شد و فایل قبلی دیگر پذیرفته نمی‌شود.',
+        'deleted': 'حساب حذف و دسترسی لغو شد.',
+    }[result['access']]
 
 
 def local_disconnect(text):

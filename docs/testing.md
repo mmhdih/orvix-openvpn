@@ -4,6 +4,8 @@ Tests used newly generated credentials, isolated guest disks and an OpenVPN clie
 
 ## 0.1.0-alpha.2
 
+- Cold boot on a second Debian 12 VM installed with the standalone installer: all 20 units active, private HTTPS certificate retained and an existing subscriber reconnected using OpenVPN.
+
 - Fresh Debian 12 amd64 VM, OpenVPN 2.6.14: rejected occupied TCP 22, accepted HTTPS 8448 and VPN 12197. Verified the private CA locally, all 20 services active. A real Chromium form reproduced a 403 with the old proxy policy. With the corrected policy, the admin signed in using TOTP, created a subscriber, and the subscriber downloaded both profile types in each language. Confirmed the selected port in both files and a real OpenVPN handshake on TCP 12197. A handshake alone is not an internet throughput test.
 
 - Both languages, light and dark themes. Admin dashboard: 12 sections, including dialogs and live status, tested at 390, 768 and 1440 CSS pixels. Subscriber portal: 180 test combinations, from 320 to 1440 CSS pixels. These were Chromium checks, not tests on every phone.

@@ -11,6 +11,29 @@ import orvix_lang as lang
 
 
 class LocaleTests(unittest.TestCase):
+    def test_plan_identity_not_guessed_from_text(self):
+        for language, title in [('en', 'Trial'), ('fa', 'آزمایشی')]:
+            lang.select({'Cookie': 'orvix_lang='+language})
+            self.assertEqual(lang.display_plan('@trial'), title)
+            self.assertEqual(lang.plan_key(title, '@trial', {'@trial'}), '@trial')
+            self.assertEqual(lang.audit_detail('مدیر: A · @trial', 'plan').split(' · ')[1], title)
+            for custom in ('آزمایشی', 'Trial', 'گروهی'):
+                self.assertEqual(lang.display_plan(custom), custom)
+                self.assertEqual(lang.plan_key(custom, '', set()), custom)
+                self.assertTrue(lang.audit_detail('مدیر: A · '+custom, 'plan').endswith(' · '+custom))
+            for duplicate in ('آزمایشی', 'Trial', 'trial'):
+                with self.assertRaises(ValueError):
+                    lang.plan_key(duplicate, '', {'@trial'})
+
+    def test_disconnect_history_changes_language_not_storage(self):
+        lang.select({'Cookie': 'orvix_lang=en'})
+        detail = lang.disconnect_message(dict(disconnect='confirmed', matched=True, access='unchanged'))
+        self.assertIn('تأیید شد', detail)
+        peer = 'مدیر: Tester · '+detail
+        self.assertIn('Selected sessions ended.', lang.audit_detail(peer, 'kickall'))
+        lang.select({'Cookie': 'orvix_lang=fa'})
+        self.assertEqual(lang.audit_detail(peer, 'kickall'), peer)
+
     def test_sign_in_language_and_direction(self):
         for browser, cookie, english in [
             ('', '', False), ('en-GB,en;q=0.9', '', True),

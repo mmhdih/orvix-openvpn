@@ -311,7 +311,7 @@ def arguments():
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument('--check', action='store_true', help='Check prerequisites and local ports without installing')
     actions.add_argument('--verify', action='store_true', help='Verify HTTPS on an installed system')
-    parser.add_argument('--panel-port', metavar='PORT', help='HTTPS TCP port (1-65535 except 80); skip its prompt')
+    parser.add_argument('--panel-port', metavar='PORT', help='HTTPS TCP port (1-65535 except 80, reserved and browser-blocked ports); skip its prompt')
     parser.add_argument('--vpn-port', metavar='PORT', help='OpenVPN TCP port (1-65535); skip its prompt')
     parser.add_argument('--cert-dir', type=P, help='Trusted fullchain.pem and key.pem, managed externally')
     args = parser.parse_args()

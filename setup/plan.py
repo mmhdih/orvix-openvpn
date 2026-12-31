@@ -7,6 +7,15 @@ import re
 PANEL_DEFAULTS = (443, 8443, 9443, 10443)
 VPN_DEFAULTS = (1194, 1195, 21194)
 DNS_PORTS = (5354, *range(15440, 15455))
+# HTTPS may pass a socket test and still be unusable in a browser.
+# https://fetch.spec.whatwg.org/#port-blocking
+BROWSER_BLOCKED = frozenset({
+    1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95,
+    101, 102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179,
+    389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601,
+    636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
+    6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+})
 ACME_PORTS = {'auto': (80, 443), 'tls-alpn': (443,), 'http': (80,)}
 
 
@@ -33,6 +42,8 @@ def listener_port(value, *, panel=False):
         raise ValueError(f'Port {port} is reserved for ORVIX DNS.')
     if panel and port == 80:
         raise ValueError('TCP 80 is the HTTP port, not an HTTPS panel port.')
+    if panel and port in BROWSER_BLOCKED:
+        raise ValueError(f'Browsers block HTTPS on TCP {port}. Choose a different panel port.')
     return port
 
 

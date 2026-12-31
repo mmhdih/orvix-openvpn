@@ -8,6 +8,13 @@ from plan import choose, caddy, target
 
 
 class InstallPlan(unittest.TestCase):
+    def test_unsafe_browser_ports_only_rejected_for_panel(self):
+        for port in [22, 6667, 6000, 10080]:
+            free = {port, 443, 80}
+            with self.assertRaisesRegex(ValueError, 'Browsers'):
+                choose('panel.example.org', free, panel_port=port)
+            self.assertEqual(choose('panel.example.org', free, vpn_port=port)[1], 443)
+
     def test_modes(self):
         url = 'admin.example.org'
         for available, port, mode in [({80,443},443,'auto'), ({443},443,'tls-alpn'),

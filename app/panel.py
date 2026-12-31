@@ -637,7 +637,15 @@ $('#bulkRetry').onclick=()=>bulkSend('retry');$('#bulkReplay').onclick=()=>bulkS
 $('#bulkNew').onclick=()=>{if(!busyUI&&confirm(ui.repeat)){bulkLast=null;bulkRemember();bulkShow()}};
 function density(v){$('#users').classList.toggle('dense',v);$('#density').textContent=v?ui.cardView:ui.compact;localStorage.setItem('density',v?'1':'0')}
 $('#density').onclick=()=>density(!$('#users').classList.contains('dense'));density(localStorage.getItem('density')==='1');
-document.addEventListener('change',e=>{const x=e.target;if(x.matches('.pick'))counts2();if(x.matches('.planpick')&&x.value){const f=x.form.elements,[gb,days,slots]=x.selectedOptions[0].dataset.spec.split(',');if(f.gb){f.gb.value=gb;f.days.value=days;f.slots.value=slots}if(f.title?.tagName==='INPUT')f.title.value=x.value}if(x.name==='waiting'){let cal=x.form.querySelector('.cal');if(cal){cal.hidden=x.checked;if(x.checked)cal.querySelector('.unset').click()}}});
+document.addEventListener('change',e=>{
+ const x=e.target;if(x.matches('.pick'))counts2();
+ if(x.matches('.planpick')){
+  const f=x.form.elements,option=x.selectedOptions[0]?.dataset;
+  if(f.title?.tagName==='INPUT')f.title.value=option?.title||'';
+  if(f.gb&&option?.spec){const [gb,days,slots]=option.spec.split(',');f.gb.value=gb;f.days.value=days;f.slots.value=slots}
+ }
+ if(x.name==='waiting'){let cal=x.form.querySelector('.cal');if(cal){cal.hidden=x.checked;if(x.checked)cal.querySelector('.unset').click()}}
+});
 function expandCard(c,on){c.classList.toggle('expanded',on);let b=c.querySelector('[data-more]');b.setAttribute('aria-expanded',String(on));b.textContent=on?ui.hideDetails:ui.details}
 document.addEventListener('click',e=>{let b=e.target.closest('[data-more]');if(b){let c=b.closest('article');expandCard(c,!c.classList.contains('expanded'))}});
 async function act(e){let f=e.target,op=f.elements.op?.value;if(!op||['get','quick','logout','login'].includes(op))return;if(op==='bulk'){e.preventDefault();return bulkSend('submit')}if(op==='export'){f.elements.names.value=pick().join(',');if(!pick().length){e.preventDefault();noteError(f,ui.selectUser);return}if(op==='export')return}
@@ -699,7 +707,7 @@ if sessionfile.exists():
   if v[0]>time.time():
    if isinstance(v[3],list):v[3]=tuple(v[3])
    dict.__setitem__(sessions,key,v)
-plansfile=P('plans.json');plans=json.loads(plansfile.read_text()) if plansfile.exists() else {'آزمایشی':[1,1,1],'اقتصادی':[30,30,1],'استاندارد':[100,30,2],'خانوادگی':[300,30,5],'ویژه':[0,30,0]}
+plansfile=P('plans.json');plans=json.loads(plansfile.read_text()) if plansfile.exists() else {'@trial':[1,1,1],'@basic':[30,30,1],'@standard':[100,30,2],'@family':[300,30,5],'@premium':[0,30,0]}
 labels.update(plan='ذخیره پلن',delplan='حذف پلن',reissue='تعویض گواهی',kick='قطع نشست',kickall='قطع همه نشست‌ها',direct='مسیریابی اشتراک',routeadd='افزودن مسیر',routedel='حذف مسیر',webout='بستن نشست مدیریت',bulk='عملیات گروهی',export='خروجی اکسل',bulkcreate='ساخت گروهی')
 def endlabel(u):
  if u['end']==NEVER:return T('نامحدود','Unlimited')
@@ -778,17 +786,6 @@ def disconnect_sessions(n,which='',*,drain=False):
 
 def kick(n,which):
  checkuser(n);return disconnect_sessions(n,which)
-
-def disconnect_message(result):
- status=result['disconnect'];access=result['access']
- if status=='confirmed':
-  text='قطع نشست‌های انتخاب‌شده تأیید شد.' if result['matched'] else 'نشست مورد نظر دیگر فعال نیست.'
- elif status=='pending':text='قطع نشست هنوز تأیید نشده است. وضعیت را دوباره بررسی کن.'
- else:text='خواندن وضعیت یا اجرای فرمان قطع ناموفق بود. نتیجهٔ قطع را بررسی کن.'
- return i18n.local_disconnect(text+' '+{'unchanged':'دسترسی اشتراک تغییر نکرد؛ اتصال مجدد ممکن است.',
-  'suspended':'صدور انجام نشد؛ اشتراک معلق است. پس از بررسی و صدور موفق، در صورت نیاز آن را فعال کن.',
-  'reissued':'گواهی تازه صادر شد و فایل قبلی دیگر پذیرفته نمی‌شود.',
-  'deleted':'حساب حذف و دسترسی لغو شد.'}[access])
 
 def reissue(n):
  checkuser(n);ac.audit(n,'off',peer='تعویض گواهی');was=users[n]['on'];change(n,'off',{})
@@ -895,7 +892,7 @@ def bulk_input(d,web):
    if not .001<=float(s)<=100000:raise bad
    body['amount']=round(float(s)*10**9)
  elif mode=='applyplan':
-  if not isinstance(d.get('plan'),str) or not re.fullmatch(r'[\w آ-ی‌-]{1,32}',d['plan']):raise bad
+  if not isinstance(d.get('plan'),str) or not (d['plan'] in i18n.BUILTIN_PLANS or re.fullmatch(r'[\w آ-ی‌-]{1,32}',d['plan'])):raise bad
   body['plan']=d['plan']
  elif mode not in ('on','off'):raise bad
  if any(k in d and k not in body for k in ('amount','plan')):raise bad
@@ -986,9 +983,13 @@ def api2(self,d,me,sid):
   else:raise PanelError(T('نشست پیدا نشد.','Session not found.'))
  elif op in ('plan','delplan'):
   name=d['title'].strip()
-  if not re.fullmatch(r'[\w آ-ی‌-]{1,32}',name):raise PanelError(T('نام پلن نامعتبر است.','Invalid plan name.'))
-  if op=='delplan':plans.pop(name,None)
+  if op=='delplan':
+   if name not in plans:raise PanelError(T('پلن پیدا نشد.','Plan not found.'))
+   del plans[name]
   else:
+   if not re.fullmatch(r'[\w آ-ی‌-]{1,32}',name):raise PanelError(T('نام پلن نامعتبر است.','Invalid plan name.'))
+   try:name=i18n.plan_key(name,d.get('plan',''),plans)
+   except ValueError:raise PanelError(T('برای ویرایش، پلن موجود را انتخاب کن یا نام دیگری بنویس.','Select the existing plan to edit it, or choose a different name.'))
    g=float(d.get('gb') or 0);k=int(d.get('slots') or 0);days=int(d.get('days') or 0);assert (g==0 or .001<=g<=100000) and 0<=k<=253 and 0<=days<=730;plans[name]=[g,days,k]
   save(plansfile,json.dumps(plans));detail=name
  elif op in ('routeadd','routedel','routecheck'):
@@ -1031,9 +1032,9 @@ def api2(self,d,me,sid):
    if op=='kick' and not d.get('which'):raise ValueError()
    result=kick(n,d['which'] if op=='kick' else '')
   if op in ('kick','kickall','reissue'):
-   result['message']=disconnect_message(result);detail=result['message']
-   if op=='reissue':notice[sid]=('users',detail)
-   if result['disconnect']=='failed':result['error']=detail
+   detail=i18n.disconnect_message(result);result['message']=i18n.local_disconnect(detail)
+   if op=='reissue':notice[sid]=('users',result['message'])
+   if result['disconnect']=='failed':result['error']=result['message']
  if op not in ('routecheck','diagnose'):audit2(me,op,target,detail)
  code={'pending':202,'failed':502}.get(result.get('disconnect'),200)
  self.reply(json.dumps(result),code,kind='application/json');return True
@@ -1071,7 +1072,7 @@ def session_sample():
 def online():return session_sample()[0]
 pathfile=P('panel-path');prefix=pathfile.read_text().strip() if pathfile.exists() else '/admin'
 def sessionview(rs,peers,last,rate,used,known):
- def fa(x):return str(x) if en() else str(x).translate(str.maketrans('0123456789.,','۰۱۲۳۴۵۶۷۸۹٫٬'))
+ fa=i18n.digits
  def compact(v):
   for k,unit in ((10**12,T('ترابایت','TB')),(10**9,T('گیگابایت','GB')),(10**6,T('مگابایت','MB')),(1000,T('کیلوبایت','KB'))):
    if v>=k:return fa(f'{v/k:,.2f}')+' '+unit
@@ -1085,7 +1086,7 @@ def sessionview(rs,peers,last,rate,used,known):
  return h
 def netview(current,meta):
  esc=html.escape
- def num(x):return str(x) if en() else str(x).translate(str.maketrans('0123456789.,','۰۱۲۳۴۵۶۷۸۹٫٬'))
+ num=i18n.digits
  def size(v):
   if v is None:return '—'
   for k,s in [(10**12,T('ترابایت','TB')),(10**9,T('گیگابایت','GB')),(10**6,T('مگابایت','MB')),(1000,T('کیلوبایت','KB'))]:
@@ -1168,7 +1169,8 @@ def logview(n,params):
   a+=f'<div class=event data-kind="{html.escape(op)}"><time>{jal(t)}:{stamp(t)[-2:]}</time><strong><bdi>{html.escape(user)}</bdi></strong><div class="{"bad" if op in ("denied","loginfail","delete","full","revoke") else ""}">{html.escape(i18n.event_name(op,labels))}</div>'
   if (peer or '').startswith('مدیر: '):a+='<p>'+html.escape(i18n.audit_detail(peer,op))+'</p>'
   elif peer or ip:
-   label=T('مبدأ: ','Source: ')+(peer or '—')+T(' · تونل: ',' · Tunnel: ')+(ip or '—')
+   source=T('تعویض گواهی','Certificate reissue') if op=='off' and peer=='تعویض گواهی' else peer or '—'
+   label=T('مبدأ: ','Source: ')+source+T(' · تونل: ',' · Tunnel: ')+(ip or '—')
    a+='<p>'+html.escape(label)+'</p>'
   if en():
    if op=='archive':a+=f'<p>Archived usage: {rx:,} B</p>'
@@ -1317,7 +1319,8 @@ class H(BaseHTTPRequestHandler):
    if op=='delete':
     remove_user(n,d)
     result=dict(disconnect_sessions(n,drain=True),access='deleted')
-    msg=disconnect_message(result);audit2(me,op,n,msg);notice[sid]=('users',msg)
+    detail=i18n.disconnect_message(result);msg=i18n.local_disconnect(detail)
+    audit2(me,op,n,detail);notice[sid]=('users',msg)
     if self.headers.get('X-Panel')=='inline':return self.reply(json.dumps(dict(result,message=msg)),kind='application/json')
     return self.reply('',303)
    elif op=='add':create_account(d)

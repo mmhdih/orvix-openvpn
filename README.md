@@ -29,7 +29,7 @@ sudo bash install.sh --local
 
 ### Choose your own ports
 
-Use two different free TCP ports from 1 to 65535. Port 80 cannot serve the HTTPS panel. DNS reserves 5354 and 15440–15454. For example, from a reviewed checkout:
+Use two different free TCP ports from 1 to 65535. The HTTPS panel rejects port 80 and ports blocked by browsers, such as 6000. DNS reserves 5354 and 15440–15454. For example, from a reviewed checkout:
 
 ```bash
 sudo bash install.sh --local --check --panel-port 8448 --vpn-port 12197
