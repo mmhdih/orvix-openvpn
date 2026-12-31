@@ -1,0 +1,36 @@
+port @VPNPORT@
+proto tcp4-server
+dev tunorvix
+dev-type tun
+topology subnet
+server 10.93.0.0 255.255.255.0 nopool
+client-config-dir /var/lib/orvix/ccd
+ccd-exclusive
+duplicate-cn
+ca /var/lib/orvix/ca.pem
+cert /var/lib/orvix/server.pem
+key /var/lib/orvix/server.key
+dh none
+tls-crypt /var/lib/orvix/control.key
+tls-version-min 1.2
+verify-client-cert require
+remote-cert-tls client
+data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305
+allow-compression no
+keepalive 5 300
+tcp-nodelay
+persist-key
+persist-tun
+push "redirect-gateway def1"
+push "dhcp-option DNS 10.93.0.1"
+push "block-ipv6"
+script-security 2
+learn-address /opt/orvix/app/verify-ip
+tmp-dir /var/lib/orvix/temp
+auth-user-pass-verify "/usr/bin/python3 -I /opt/orvix/app/access.py" via-file
+client-connect "/usr/bin/python3 -I /opt/orvix/app/access.py"
+client-disconnect "/usr/bin/python3 -I /opt/orvix/app/access.py"
+status /var/lib/orvix/logs/live.csv 2
+status-version 2
+management /run/orvix-management/openvpn.sock unix
+verb 3

@@ -1,0 +1,9 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Mahdi Habibi and ORVIX contributors
+import sys,sqlite3,pathlib
+if sys.argv[1]=='delete':sys.exit(0)
+if len(sys.argv)!=4:sys.exit(1)
+db=sqlite3.connect('file:/var/lib/orvix/logs/events.db?mode=ro',uri=True)
+r=db.execute('SELECT 1 FROM leases WHERE n=? AND ip=?',(sys.argv[3],sys.argv[2])).fetchone()
+sys.exit(0 if r and (pathlib.Path('/var/lib/orvix/ccd')/sys.argv[3]).is_file() else 1)

@@ -1,0 +1,11 @@
+[Unit]
+Description=ORVIX dedicated packet filter
+After=nftables.service network-online.target
+Wants=network-online.target
+Before=orvix-vpn.service orvix-panel.service
+RefuseManualStop=yes
+
+[Service]
+Type=oneshot
+ExecStart=/opt/orvix/firewall
+RemainAfterExit=yes

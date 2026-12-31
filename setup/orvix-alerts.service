@@ -1,0 +1,12 @@
+[Unit]
+Description=ORVIX optional Telegram health alerts
+ConditionPathExists=/var/lib/orvix/auth/telegram.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/orvix/app/alerts.py
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/orvix/auth
+NoNewPrivileges=yes
+PrivateTmp=yes

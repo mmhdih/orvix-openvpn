@@ -1,0 +1,198 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Mahdi Habibi and ORVIX contributors
+import os,sys,socket,json,getpass,warnings,secrets,subprocess,re
+from pathlib import Path
+if sys.argv[1:]==['enroll']:
+ if os.geteuid() or not sys.stdout.isatty():sys.exit('Use sudo orvix enroll in a private terminal.')
+ root=Path('/var/lib/orvix');path=root/'first-login'
+ if not path.exists():sys.exit('First-login data was already removed.')
+ user,passwd,seed=path.read_text().splitlines()
+ print('Panel: https://'+(root/'authority').read_text()+'/vpn'+(root/'panel-path').read_text())
+ print('Login:',user,'\nPassword:',passwd,'\nTOTP key:',seed,flush=True)
+ url='otpauth://totp/ORVIX:admin?issuer=ORVIX&secret='+seed
+ subprocess.run(['qrencode','-t','ANSIUTF8'],input=url.encode(),check=True)
+ sys.exit(0)
+if sys.argv[1:]==['telegram']:
+ if os.geteuid() or not sys.stdin.isatty():sys.exit('Use sudo orvix telegram in a private terminal.')
+ os.execv('/usr/bin/python3',['python3','-IB','/opt/orvix/app/alerts.py','configure'])
+is_bulk=sys.argv[1:2]==['bulk']
+if not is_bulk and (len(sys.argv)!=1 or not sys.stdin.isatty() or not sys.stdout.isatty()):sys.exit('Run in a private terminal without arguments.')
+if not is_bulk and os.geteuid():os.execv('/usr/bin/sudo',['sudo','--','/usr/local/bin/orvix'])
+os.umask(0o077);warnings.simplefilter('error',getpass.GetPassWarning)
+class Cancel(Exception):pass
+class Problem(Exception):pass
+translations={'\u0631\u0645\u0632 \u0645\u062f\u06cc\u0631 \u062a\u063a\u06cc\u06cc\u0631 \u06a9\u0631\u062f \u0648 \u0646\u0634\u0633\u062a\u200c\u0647\u0627\u06cc \u0627\u0648 \u0628\u0633\u062a\u0647 \u0634\u062f\u0646\u062f. \u0631\u0645\u0632\u0633\u0627\u0632 \u062a\u063a\u06cc\u06cc\u0631\u06cc \u0646\u06a9\u0631\u062f.': 'Password reset. Sessions revoked. TOTP unchanged.', '\u0648\u0636\u0639\u06cc\u062a \u062a\u0627\u0646\u0644 \u062f\u0631 \u062f\u0633\u062a\u0631\u0633 \u0646\u06cc\u0633\u062a\u061b \u0646\u0645\u0648\u0646\u0647\u0654 \u062a\u0627\u0632\u0647 \u062b\u0628\u062a \u0646\u0634\u062f\u0647.': 'No recent tunnel sample.', '\u0627\u0639\u062a\u0628\u0627\u0631 \u06af\u0648\u0627\u0647\u06cc \u062a\u0645\u062f\u06cc\u062f \u0634\u062f\u061b \u0641\u0627\u06cc\u0644 \u062a\u0627\u0632\u0647 \u0631\u0627 \u062f\u0631\u06cc\u0627\u0641\u062a \u06a9\u0646.': 'Certificate renewed. Download a new profile.', '\u06a9\u0644 \u062a\u0627\u0646\u0644 \u0627\u0632 \u0632\u0645\u0627\u0646 \u0627\u06cc\u062c\u0627\u062f \u0631\u0627\u0628\u0637 (\u0647\u0645\u0647 \u0633\u0631\u0648\u06cc\u0633\u200c\u0647\u0627)': 'Tunnel totals since interface creation (all services)', '\u062a\u0645\u062f\u06cc\u062f \u06af\u0648\u0627\u0647\u06cc\u061b \u062f\u0627\u0646\u0644\u0648\u062f \u062f\u0648\u0628\u0627\u0631\u0647 \u0644\u0627\u0632\u0645 \u0627\u0633\u062a': 'Certificate renewed: download a new profile', '\u0645\u062c\u0645\u0648\u0639 \u0645\u0635\u0631\u0641 \u062b\u0628\u062a\u200c\u0634\u062f\u0647\u0654 \u0627\u0634\u062a\u0631\u0627\u06a9\u200c\u0647\u0627': 'Total usage', '\u0627\u062a\u0635\u0627\u0644\u200c\u0647\u0627\u06cc TCP \u0628\u0627 \u0633\u0645\u062a \u0645\u0642\u0627\u0628\u0644': 'TCP peer connections', '\u0648\u0631\u0648\u062f \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0647 \u0627\u0634\u062a\u0631\u0627\u06a9': 'Portal login failed', '\u0627\u0646\u062a\u0642\u0627\u0644 \u0645\u0635\u0631\u0641 \u0628\u0647 \u0633\u0627\u0628\u0642\u0647': 'Archive usage', '\u062f\u0631\u06cc\u0627\u0641\u062a \u0647\u0648\u0634\u0645\u0646\u062f Mihomo': 'Smart profile download', '\u0627\u062d\u0631\u0627\u0632 \u0647\u0648\u06cc\u062a \u0627\u0634\u062a\u0631\u0627\u06a9': 'Subscription verified', '\u0622\u062e\u0631\u06cc\u0646 \u0646\u0645\u0648\u0646\u0647\u0654 \u062a\u0627\u0646\u0644': 'Last tunnel sample', '\u0646\u0634\u0633\u062a\u200c\u0647\u0627\u06cc \u0641\u0639\u0627\u0644 VPN': 'Active VPN sessions', '\u06a9\u06cc\u0644\u0648\u0628\u0627\u06cc\u062a \u0628\u0631 \u062b\u0627\u0646\u06cc\u0647': 'kB/s', '\u0634\u0631\u0648\u0639 \u062f\u0648\u0628\u0627\u0631\u0647 \u062f\u0648\u0631\u0647': 'Restart period', '\u0648\u0631\u0648\u062f \u0646\u0627\u0645\u0648\u0641\u0642 \u0645\u062f\u06cc\u0631': 'Admin login failed', '\u0631\u062f \u0627\u0639\u062a\u0628\u0627\u0631 \u0627\u0634\u062a\u0631\u0627\u06a9': 'Subscription denied', '\u062a\u063a\u06cc\u06cc\u0631 \u0631\u0645\u0632 \u0627\u0634\u062a\u0631\u0627\u06a9': 'Change password', '\u0627\u0632 \u0627\u0648\u0644\u06cc\u0646 \u0627\u062a\u0635\u0627\u0644\u060c': 'From first connection:', '\u0627\u0632 \u06a9\u0627\u0631\u06cc\u0632 \u0646\u0631\u0633\u06cc\u062f\u0647': 'Not reported', '\u0631\u062f \u0627\u062a\u0635\u0627\u0644 \u0627\u0636\u0627\u0641\u0647': 'Connection limit reached', '\u062a\u063a\u06cc\u06cc\u0631 \u0645\u0633\u06cc\u0631 \u067e\u0646\u0644': 'Change panel path', '\u062f\u0631\u06cc\u0627\u0641\u062a \u067e\u0631\u0648\u0641\u0627\u06cc\u0644': 'Download profile', '\u062a\u063a\u06cc\u06cc\u0631 \u0631\u0645\u0632 \u0645\u062f\u06cc\u0631': 'Reset admin password', '\u0645\u062f\u06cc\u0631: \u062a\u0631\u0645\u06cc\u0646\u0627\u0644': 'Admin: terminal', '\u0627\u06cc\u062c\u0627\u062f \u0627\u0634\u062a\u0631\u0627\u06a9': 'Create subscription', '\u06a9\u0627\u0631\u0628\u0631 \u0622\u0646\u0644\u0627\u06cc\u0646': 'Online users', '\u062a\u063a\u06cc\u06cc\u0631 \u0641\u06cc\u0644\u062a\u0631': 'Update filters', '\u0622\u062e\u0631\u06cc\u0646 \u0627\u062a\u0635\u0627\u0644': 'Last connection', '\u0622\u06cc\u200c\u067e\u06cc \u062f\u0627\u062e\u0644\u06cc': 'VPN IP', '\u0622\u06cc\u200c\u067e\u06cc \u0648\u0631\u0648\u062f\u06cc': 'Source IP', '\u0627\u0631\u0633\u0627\u0644 \u06a9\u0627\u0631\u0628\u0631': 'Upload', '\u0645\u06cc\u0644\u06cc\u200c\u062b\u0627\u0646\u06cc\u0647': 'ms', '\u0631\u06cc\u0633\u062a \u0645\u0635\u0631\u0641': 'Reset usage', '\u0648\u0631\u0648\u062f \u0645\u062f\u06cc\u0631': 'Admin login', '\u062e\u0631\u0648\u062c \u0645\u062f\u06cc\u0631': 'Admin logout', '\u0642\u0637\u0639 \u0627\u062a\u0635\u0627\u0644': 'Disconnect', '\u0641\u0639\u0627\u0644\u200c\u0633\u0627\u0632\u06cc': 'Enabled', '\u0646\u0634\u0633\u062a \u0641\u0639\u0627\u0644': 'Active sessions', '\u0645\u0635\u0631\u0641 \u062f\u0648\u0631\u0647': 'Period usage', '\u0627\u062a\u0645\u0627\u0645 \u062d\u062c\u0645': 'Quota reached', '\u0627\u0646\u062c\u0627\u0645 \u0634\u062f.': 'completed.', '\u0648\u06cc\u200c\u067e\u06cc\u200c\u0627\u0646': 'VPN', '\u0646\u0631\u062e \u0645\u0635\u0631\u0641': 'Rate', '\u0628\u06cc\u200c\u067e\u0627\u0633\u062e': 'No reply', '\u0646\u0627\u0645\u062d\u062f\u0648\u062f': 'Unlimited', '\u0648\u06cc\u0631\u0627\u06cc\u0634': 'Edit', '\u0646\u0627\u0645\u0634\u062e\u0635': 'Unknown', '\u062f\u0631\u06cc\u0627\u0641\u062a': 'RX', '\u0627\u062a\u0635\u0627\u0644': 'Connect', '\u062a\u0639\u0644\u06cc\u0642': 'Suspended', '\u062a\u0647\u0631\u0627\u0646': 'Tehran', '\u06a9\u0627\u0631\u06cc\u0632': 'Uplink', '\u0645\u062a\u0648\u0642\u0641': 'Stopped', '\u0648\u0631\u0648\u062f\u06cc': 'Entry', '\u062f\u0627\u062e\u0644\u06cc': 'Internal', '\u0627\u0631\u0633\u0627\u0644': 'TX', '\u0627\u0646\u0642\u0636\u0627': 'Expiry', '\u0645\u0646\u0642\u0636\u06cc': 'Expired', '\u0641\u0639\u0627\u0644': 'Active', '\u067e\u06cc\u0646\u06af': 'Ping', '\u0628\u0627\u06cc\u062a': 'bytes', '\u067e\u0646\u0644': 'Panel', '\u062e\u0637\u0627': 'Error', '\u0631\u0648\u0632': 'days', '\u0627\u0632': 'since'}
+def en(x):
+ if not isinstance(x,str):return x
+ x=x.translate(str.maketrans('\u06f0\u06f1\u06f2\u06f3\u06f4\u06f5\u06f6\u06f7\u06f8\u06f9','0123456789'))
+ for a,b in translations.items():x=x.replace(a,b)
+ return x
+def call(op,**kw):
+ with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as s:
+  s.settimeout(35);s.connect('/var/lib/orvix/control.sock');s.sendall(json.dumps(dict(op=op,**kw),ensure_ascii=False).encode()+b'\n');r=json.loads(s.makefile('rb').read())
+ if 'error' in r:raise Problem(en(r['error']))
+ result=r['result']
+ if op=='list':
+  for row in result.values():
+   for field in ('state','info','end'):row[field]=en(row[field])
+ if op=='logs':return [[en(x) for x in row] for row in result]
+ if op in ('quick','add'):result['end']=en(result['end'])
+ return result if op=='get' else en(result)
+def bulk_cli(args):
+ import time
+ def fail(msg):
+  print(json.dumps(dict(error=msg)),file=sys.stderr);return 2
+ def unique(pairs):
+  obj=dict(pairs)
+  if len(obj)!=len(pairs):raise ValueError()
+  return obj
+ if args==['--help']:
+  print(r'''Usage: sudo orvix bulk [--dry-run | --retry-failed] < job.json
+Generate an ID with sudo orvix bulk --new-id. Use one ID per distinct change.
+Example (preview, no writes):
+printf '%s\n' '{"action":"extend","amount":7,"names":["ExampleA","ExampleB"]}' | sudo orvix bulk --dry-run
+For execution add request_id from the preview and omit --dry-run.
+Actions: extend (days), extra (GB), applyplan (plan), on, off. No passwords.
+Repeat the identical job for its receipt. --retry-failed skips success and unknown.
+IDs expire after 48 hours. Never resubmit an uncertain change with a fresh ID.
+Exit 0: complete; 1: inspect rows; 2: rejected or not confirmed.''');return 0
+ if os.geteuid():return fail('Root required. Run sudo orvix bulk.')
+ rid=str(int(time.time()))+'-'+secrets.token_hex(16)
+ if args==['--new-id']:print(rid);return 0
+ if args not in ([],['--dry-run'],['--retry-failed']) or sys.stdin.isatty():return fail('See orvix bulk --help. Supply one JSON object on stdin.')
+ try:
+  raw=sys.stdin.buffer.read(16384)
+  if not 0<len(raw)<16384:raise ValueError()
+  d=json.loads(raw.decode(),object_pairs_hook=unique)
+  if not isinstance(d,dict) or set(d)-{'request_id','action','names','amount','plan','dry_run','retry_failed'}:raise ValueError()
+  if args:d[args[0][2:].replace('-','_')]=True
+  if d.get('dry_run') is True:d.setdefault('request_id',rid)
+  if not d.get('request_id'):return fail('Missing request_id. Use orvix bulk --new-id or --dry-run first.')
+  if len(json.dumps(dict(op='bulk',**d),ensure_ascii=False,allow_nan=False).encode())+1>=16384:raise ValueError()
+ except (ValueError,TypeError,RecursionError):return fail('Invalid JSON, unsupported field or request too large (under 16 KiB required).')
+ try:result=call('bulk',**d)
+ except (Problem,OSError,ValueError,KeyError,TypeError):return fail('Bulk request rejected or not confirmed. Check input, request ID and service. Replay only the same job and ID.')
+ print(json.dumps(result,ensure_ascii=True,separators=(',',':')))
+ return int(any(row['status'] not in ('ready','success') for row in result['rows']))
+
+if is_bulk:sys.exit(bulk_cli(sys.argv[2:]))
+
+def clear():print('\033[2J\033[H',end='')
+def title(msg):
+ clear();print('\033[1;36m╭──  O R V I X   /   Orvix Core   ─────────────────────╮\033[0m');print('  '+msg+'\n')
+def ask(msg,default=''):
+ x=input(msg+(f' [{default}]' if default!='' else '')+' › ').strip()
+ if x=='!':raise Cancel()
+ return x or str(default)
+def confirm(text):
+ if ask(text+' (y/N)').lower()!='y':raise Cancel()
+def password():
+ a=getpass.getpass('New password (14 to 64 ASCII characters): ')
+ if a!=getpass.getpass('Repeat password: '):raise Problem('Passwords do not match.')
+ return a
+def fa(x):return str(x).translate(str.maketrans('0123456789','0123456789'))
+def date(d):
+ until=ask('Jalali expiry, e.g. 1405/10/25 or leave blank')
+ if until:d.update(until=until,clock=ask('Tehran time','00:00'))
+ return d
+def limits(u=None):
+ u=u or dict(cap=1,limit=100000000000,days=30);print('Use 0 for unlimited traffic, connections or days. Type ! to cancel.')
+ return dict(slots=ask('Concurrent connections',u['cap']),gb=ask('Data limit (GB)',u['limit']/1e9),days=ask('Period (days)',u['days']))
+def save(n):
+ if not re.fullmatch('[a-zA-Z][a-zA-Z0-9_-]{1,30}',n):raise Problem('Invalid username.')
+ buf=call('get',n=n);folder=Path('/root/orvix-profiles');folder.mkdir(mode=0o700,exist_ok=True)
+ if folder.is_symlink() or folder.stat().st_uid!=0:raise Problem('Unsafe export path.')
+ folder.chmod(0o700);f=folder/(n+'-'+secrets.token_hex(3)+'.ovpn')
+ with f.open('x') as stream:stream.write(buf)
+ print('Private file; delete after transfer:',f)
+def create(auto):
+ title('Quick create' if auto else 'Manual setup');d={} if auto else dict(n=ask('Username'),pw=password());d.update(date(limits()));r=call('quick' if auto else 'add',**d);title('User created');print('Username:',r['n'])
+ if auto:print('Password:',r['pw'])
+ print('Expires (Tehran):',r['end']);print('Save these credentials before leaving this screen.')
+ if ask('Save the VPN profile too? (y/N)').lower()=='y':save(r['n'])
+def logs(n=''):
+ rows=call('logs',n=n);q=ask('Search the last 150 events, or leave blank')
+ for row in rows[::-1]:
+  line=' · '.join(str(x) for x in row if x);line=''.join(x for x in line if x.isprintable() or x=='\u200c')
+  if q.casefold() in line.casefold():print(line)
+def users():
+ title('Manage users');data=call('list');names=sorted(data);print('Total:',len(names))
+ for i,k in enumerate(names,1):
+  u=data[k];print(f"{i:3}  {k}  |  {u['state']}  |  {u['used']/1e9:.3f} / {u['limit']/1e9 or '∞'} GB  |  {u['end']}")
+ x=ask('User number or name, blank to go back')
+ if not x:raise Cancel()
+ n=names[int(x)-1] if x.isdecimal() and 1<=int(x)<=len(names) else x
+ if n not in data:raise Problem('User not found.')
+ u=data[n];title(n+'  ·  '+u['state']);print(u['info']);print('Connection limit:',u['cap'] or 'Unlimited',' | Expires:',u['end']);print('1 Edit or extend     2 '+('Suspend' if u['on'] else 'Enable')+'     3 Change password\n4 Reset usage          5 Restart period       6 Export profile\n7 History              8 Delete permanently              0 Back')
+ x=ask('Action');d=dict(n=n)
+ if x=='6':return save(n)
+ if x=='7':return logs(n)
+ if x=='1':
+  d.update(limits(u));d['extend']=ask('Extend by days','0')
+  if not int(d['extend']):date(d)
+  op='edit'
+ elif x=='2':op='off' if u['on'] else 'on'
+ elif x=='3':op='password';d['pw']=password()
+ elif x=='4':op='reset'
+ elif x=='5':op='redate'
+ elif x=='8':op='delete';d['confirm']=ask('Permanent deletion: type the exact username')
+ else:raise Cancel()
+ confirm('Apply changes to '+n+'?');print(call(op,**d))
+def admins():
+ title('Panel access');s=call('settings');print('Owner:',s['owner'],' | Admins:',', '.join(s['admins']) or '—');print('1 Reset admin password     2 Rename owner     3 Add admin     4 Revoke access     0 Back');x=ask('Action')
+ if x=='1':
+  n=ask('Admin username',s['owner']);confirm('Sign this admin out everywhere?');print(call('resetadmin',n=n,pw=password()));return
+ if x not in ['2','3','4']:raise Cancel()
+ target=ask('Admin username');old=getpass.getpass('Current owner password: ')
+ if x=='3':
+  r=call('invite',target=target,old=old,pw=password());print('Private TOTP key for the new admin only:',r['key']);ticket=r['ticket']
+  try:print(call('activate',ticket=ticket,otp=getpass.getpass('New admin TOTP code: ')))
+  finally:
+   try:call('cancel',ticket=ticket)
+   except Problem:pass
+ else:confirm('Confirm changes?');print(call('rename' if x=='2' else 'revoke',target=target,old=old))
+def settings():
+ title('Panel and DNS settings');c=call('settings');print('Panel path: /vpn'+c['path']);x=ask('1 Change path    2 DNS filters   3 Subscriber filters    0 Back')
+ if x=='1':
+  path=ask('New path starting with /');confirm('Sign out all panel sessions?');print(call('route',path=path))
+ elif x=='2':
+  d={};s=c['dns']
+  for k,label in [('enabled','Ad-block service'),('yt','YouTube'),('sc','SoundCloud'),('ig','Instagram')]:
+   v=ask(label+' 1 on / 0 off',int(s[k]));
+   if v not in ('0','1'):raise Problem('Enter 0 or 1.')
+   if v=='1':d[k]='on'
+  for k,label in [('allow','allowed'),('deny','blocked')]:
+   v=ask('Domains: '+label+' space-separated; enter - to clear',' '.join(s[k]));d[k]='' if v=='-' else v
+  confirm('Apply filter settings?');print(call('ads',**d))
+ elif x=='3':
+  print('1 Optional (default on)   2 Optional (default off)')
+  print('3 Always on    4 Always off    ! Cancel')
+  print('Turning off a country filter can forward DNS lookups upstream. IP rules are separate.')
+  opts=['yes','no','on','off'];d={}
+  for k,label in [('ads','Ads and trackers'),('ir','Iran domains'),('cn','China domains'),('ru','Russia domains')]:
+   v=ask(label,opts.index(c['policies'][k])+1)
+   if v not in ('1','2','3','4'):raise Problem('Enter a number from 1 to 4.')
+   d[k]=opts[int(v)-1]
+  confirm('Apply subscriber filter options?');print(call('dnsPolicy',**d))
+ else:raise Cancel()
+try:
+ print('\033[?1049h',end='')
+ while True:
+  try:
+   title('OpenVPN management  •  Type ! to cancel');print('\033[1;32m  1  Quick create user\033[0m\n  2  Create user manually\n  3  Manage users\n  4  Event log\n  5  Network and tunnel status\n  6  Admins and password reset\n  7  Panel path and ad filters\n  0  Exit\n');x=ask('Select')
+   if x=='0':break
+   if x=='1':create(True)
+   elif x=='2':create(False)
+   elif x=='3':users()
+   elif x=='4':logs()
+   elif x=='5':print(call('health'))
+   elif x=='6':admins()
+   elif x=='7':settings()
+   else:continue
+  except Cancel:continue
+  except Problem as e:print('Error:',e)
+  except (OSError,ValueError,KeyError,getpass.GetPassWarning):print('Action not confirmed. Check input and panel service.')
+  input('\nPress Enter to return…')
+except (KeyboardInterrupt,EOFError):pass
+finally:print('\033[2J\033[H\033[?1049l',end='')

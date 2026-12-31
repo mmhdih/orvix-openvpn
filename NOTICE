@@ -1,0 +1,9 @@
+ORVIX Community | OpenVPN management panel
+Copyright (C) 2026 Mahdi Habibi (@mmhdih) and ORVIX contributors.
+ORVIX source and original artwork: GNU Affero General Public License v3.0 only.
+No warranty. See LICENSE. Source: https://github.com/mmhdih/orvix-openvpn
+
+Vazirmatn variable font: The Vazirmatn Project Authors, SIL Open Font License 1.1.
+Unmodified webfont from https://github.com/rastikerdar/vazirmatn/tree/v33.003 (see app/OFL.txt).
+OpenVPN, Caddy, dnsmasq, system packages and Python dependencies are independently
+downloaded and remain under their respective licenses. No affiliation or endorsement.

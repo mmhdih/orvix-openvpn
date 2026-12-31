@@ -1,0 +1,26 @@
+[Unit]
+Description=ORVIX OpenVPN controller
+Requires=orvix-firewall.service
+After=orvix-firewall.service
+
+[Service]
+Type=notify
+Group=orvix-web
+RuntimeDirectory=orvix-web
+RuntimeDirectoryMode=0750
+WorkingDirectory=/var/lib/orvix
+ExecStart=/opt/orvix/venv/bin/python -IB /opt/orvix/app/panel.py
+Restart=on-failure
+RestartSec=4
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/orvix /var/lib/orvix-dns
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
+
+[Install]
+WantedBy=multi-user.target

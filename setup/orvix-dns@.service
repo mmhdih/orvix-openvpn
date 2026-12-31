@@ -1,0 +1,15 @@
+[Unit]
+Description=ORVIX private DNS selector %i
+After=orvix-firewall.service
+Requires=orvix-firewall.service
+
+[Service]
+User=orvix-dns
+Group=orvix-dns
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/orvix/dns-%i.conf --pid-file=
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

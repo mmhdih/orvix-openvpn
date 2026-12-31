@@ -1,0 +1,10 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 Mahdi Habibi and ORVIX contributors
+set -euo pipefail
+if nft list table inet orvix >/dev/null 2>&1; then
+    echo 'Table inet orvix already exists. Refusing to overwrite it.' >&2
+    exit 1
+fi
+nft -c -f /etc/orvix/firewall.nft
+nft -f /etc/orvix/firewall.nft
